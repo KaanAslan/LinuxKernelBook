@@ -363,3 +363,78 @@ prosesin de ``wait`` uygulamadan sonlandığını varsayalım. Bu durumda da zom
 fork/exec Kalıbı
 ----------------
 
+Tek başına ``fork`` işlemi eskiden thread'ler yokken bir işi birden fazla akışa yaptırmak için kullanılabiliyordu. Ancak
+artık tek başına ``fork`` uygulamanın bir anlamı kalmamıştır. Bu nedenle ``fork`` işlemini ``exec`` işlemleri
+izlemektedir. ``exec`` fonksiyonları çalışmakta olan programın bellek alanını ortadan kaldırıp yeni bir program
+dosyasını yükleyerek prosesin çalışmasına başka bir programla devam etmesini sağlamaktadır. POSIX standartlarında
+parametrik yapıları farklı olan 7 ``exec`` fonksiyonu bulunmaktadır:
+
+.. code-block:: c
+
+    execl
+    execle
+    execlp
+    execv
+    execve
+    execvp
+    fexecve
+
+Ayrıca POSIX standartlarında tanımlı olmasa da GNU C kütüphanesinde ``execvpe`` isimli bir ``exec`` fonksiyonu da
+bulunmaktadır. (Bu fonksiyon *glibc* kütüphanesinde olduğu için bu kütüphanenin kullanıldığı BSD gibi diğer UNIX türevi
+sistemlerde de bulunmaktadır. Ayrıca Linux sistemlerine özgü bir biçimde ``sys_execveat`` isimli bir sistem fonksiyonu
+da bulunmaktadır. glibc kütüphanesinde bu fonksiyon ``execveat`` ismiyle kullanılabilmektedir.) Biz genel olarak bu
+fonksiyonlara *exec fonksiyonları* diyeceğiz. Biz ``exec`` sistem fonksiyonlarının çekirdek gerçekleştirimini ayrı bir
+bölümde ayrıntılarıyla ele alacağız. Burada yalnızca bir anımsatma yapmak istiyoruz.
+
+``exec`` çağrısı başarılı olduğunda artık mevcut programın bellek alanı tamamen ortadan kaldırılmıştır. Onun yerine
+başka bir program dosyası yüklenip o program çalıştırılmaktadır. Dolayısıyla başarı durumunda ``exec`` fonksiyonları
+geri dönmemektedir.
+
+Görüldüğü gibi tek başına ``fork`` işlemi bir prosesin özdeş kopyasını oluşturmaktadır, tek başına ``exec`` işlemi de
+mevcut programın ortadan kaldırılıp başka bir programın çalışmasına yol açmaktadır. O halde hem kendi programımız devam
+etsin hem de başka bir program çalışsın istiyorsak ``fork`` ve ``exec`` çağrılarını birlikte kullanmalıyız. Buna
+fork/exec kalıbı denilmektedir. fork/exec kalıbı şöyle uygulanmaktadır:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0) {
+        if (exec(....) == -1)
+            exit_sys("exec");
+    }
+    /* buraya yalnızca üst proses ulaşır */
+
+Burada ``fork`` ile alt proses yaratılmış ve alt proseste ``exec`` uygulanmıştır. Yukarıdaki kalıp ``&&`` operatörünün
+kısa devre özelliği ile aşağıdaki hâle de dönüştürülebilir:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0 && exec(....) == -1)
+        exit_sys("exec");
+    /* buraya yalnızca üst proses ulaşır */
+
+Bazı programcılar ``exec`` fonksiyonunu şöyle ele almaktadır:
+
+.. code-block:: c
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0) {
+        exec(....);
+        exit_sys("exec");       /* akışın buraya gelebilmesi için exec işleminin başarısız olması gerekir */
+    }
+
+Burada ``exec`` başarılıysa zaten kod ortadan kalkacaktır, ``exec`` başarısız olduğunda akış aşağıya geçecektir.
+
+Örneğin kabukta bir programı çalıştırırken kabuk programı önce ``fork`` yapar, alt proseste bizim belirttiğimiz programı
+``exec`` ile çalıştırır. UNIX türevi sistemlerde mevcut programı devam ettirerek başka bir programı çalıştırmanın başka
+bir yolu yoktur.
