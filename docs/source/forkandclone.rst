@@ -223,8 +223,105 @@ proseste bu global değişkenin değeri yazdırılmıştır. Tabii alt proses ü
 
         printf("Common code...\n");
 
-        sleep(1);
-        
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+``fork`` işleminde yeni proses yaratıldığında hangi proses akışının ``fork`` fonksiyonundan önce çıkacağının bir
+garantisi yoktur. Bu durum işletim sisteminin çizelgeleme algoritmalarına bağlı olarak değişebilmektedir.
+
+Aşağıdaki örnekte ``Common code`` yazısı 8 kez ekranda görünecektir:
+
+.. code-block:: c
+
+    fork();
+    fork();
+    fork();
+    sleep(1);
+
+    printf("Common code...\n");
+
+Çünkü ilk ``fork`` işleminden sonra ikinci ``fork`` işlemini 2 proses yapacaktır. Böylece ikinci ``fork`` işleminden
+sonra aynı koda sahip 4 proses oluşacaktır. Sonra bu 4 proses de üçüncü ``fork`` işlemini yapacaktır. O halde üçüncü
+``fork`` işleminden toplam 8 proses çıkacaktır. Buradaki ``sleep`` fonksiyonunu neden çağırdığımıza takılmayınız. Kod
+karmaşık olmasın diye ``fork`` çağrılarının geri dönüş değerlerini kontrol etmedik. Ancak uygulamada kontrol
+etmelisiniz. Programı çalıştırdığımızda şöyle bir çıktı elde edeceğiz:
+
+.. code-block:: text
+
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+
+UNIX türevi sistemlerde bir alt proses ``fork`` fonksiyonuyla yaratıldıktan sonra o alt proses sonlanana kadar blokede
+beklemek için ve alt prosesin çıkış kodunu (exit code) alabilmek için ``wait`` fonksiyonları denilen POSIX fonksiyonları
+kullanılmaktadır. POSIX standartlarında iki ``wait`` fonksiyonu vardır:
+
+.. code-block:: c
+
+    #include <sys/wait.h>
+
+    pid_t wait(int *wstatus);
+    pid_t waitpid(pid_t pid, int *wstatus, int options);
+
+Ancak Linux sistemlerinde alt prosesin kullandığı kaynaklar hakkında da bilgiler veren ``wait3`` ve ``wait4`` isimli
+fonksiyonlar da bulunmaktadır:
+
+.. code-block:: c
+
+    #include <sys/wait.h>
+
+    pid_t wait3(int *status, int options, struct rusage *rusage);
+    pid_t wait4(pid_t pid, int *status, int options, struct rusage *rusage);
+
+Kullanıcı modunda ``fork`` ile bir alt proses yaratıldığında onun ``wait`` fonksiyonlarıyla beklenmesi önerilmektedir.
+Biz bu ``wait`` fonksiyonlarının ayrıntılarına burada girmeyeceğiz. Bunları zaten *Unix/Linux Sistem Programlama*
+kitabımızda ele almıştık. Aşağıda bir alt proses yaratıp onun ``wait`` fonksiyonlarıyla beklenmesine bir örnek veriyoruz:
+
+.. code-block:: c
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <unistd.h>
+    #include <sys/wait.h>
+
+    void exit_sys(const char *msg);
+
+    int main(void)
+    {
+        pid_t pid;
+        int status;
+        int ecode;
+
+        if ((pid = fork()) == -1)
+            exit_sys("fork");
+
+        if (pid == 0) {         /* child process */
+            for (int i = 0; i < 10; ++i) {
+                printf("child running: %d\n", i);
+                sleep(1);
+            }
+            exit(100);
+        }
+
+        if (waitpid(pid, &status, 0) == -1)
+            exit_sys("waitpid");
+
+        if (WIFEXITED(status)) {
+            ecode = WEXITSTATUS(status);
+            printf("child exit code: %d\n", ecode);
+        }
+        printf("parent continues...\n");
 
         return 0;
     }
@@ -234,3 +331,35 @@ proseste bu global değişkenin değeri yazdırılmıştır. Tabii alt proses ü
         perror(msg);
         exit(EXIT_FAILURE);
     }
+
+Alt Proseslerin Beklenmesi ve Çıkış Kodlarının Elde Edilmesi
+------------------------------------------------------------
+
+UNIX türevi sistemlerde anımsanacağı gibi ismine *hortlak (zombie)* proses denilen önemli bir kavram vardır. Bir alt
+proses ``fork`` fonksiyonu ile yaratıldığında üst proses onun çıkış kodunu ``wait`` fonksiyonlarıyla almamışsa çekirdek
+*her an üst proses benden alt prosesin çıkış kodunu isteyebilir* diye prosesin kontrol bloğunu (Linux'ta prosesin ana
+thread'ine ilişkin ``task_struct`` nesnesini) ve dolayısıyla PID değerini serbest bırakmamaktadır. Prosesin çıkış kodu
+izleyen bölümlerde de göreceğimiz gibi Linux sistemlerinde ``task_struct`` nesnesinden hareketle erişilen
+``signal_struct`` nesnesinde saklanmaktadır. İşte alt proses yaratılıp üst proses ``wait`` fonksiyonlarıyla alt prosesin
+çıkış kodunu almazsa *kendisi bitmiş ama kontrol bloğu serbest bırakılmamış* bir proses durumu oluşmaktadır. Buna
+*hortlak (zombie)* proses denilmektedir. Bir program binlerce ``fork`` işlemi yapıyorsa ama onları ``wait``
+fonksiyonlarıyla beklemiyorsa sistemde çok sayıda hortlak proses oluşur, sistem kaynakları da (en azından PID değerleri
+de) tükenme noktasına gelebilir. Bu nedenle ``wait`` fonksiyonlarının uygulanması kritik önemdedir. Ancak ``wait``
+fonksiyonları üst prosesi de beklettiği için bazı uygulamalarda bu durum da arzu edilmeyebilir. Bu tür durumlarda
+*hortlak* oluşumunun otomatik olarak engellenmesi gerekir. Bunun UNIX türevi sistemlerde tipik olarak iki yolu vardır:
+
+1) Alt proses sonlandığında üst prosese gönderdiği ``SIGCHLD`` sinyali yoluyla.
+
+2) Baştan çekirdeğe *ben proses yaratıyorum ama bunun çıkış kodunu almayacağım* demek suretiyle. Bu durumda çekirdek alt
+   proses sonlandığında onun proses kontrol bloğu dahil olmak üzere bütün kaynaklarını boşaltmaktadır.
+
+Peki üst proses alt prosesten önce sonlanırsa ne olur? İşte üst prosesi sonlanmış olan alt proseslere *öksüz (orphan)
+prosesler* denilmektedir. Bir proses öksüz hâle gelince çekirdek prosesin üst prosesi olarak ``1`` numaralı PID'ye sahip
+olan *init* prosesini atamaktadır. *init* prosesi de alt proses sonlandığında onun kaynaklarını boşaltmaktadır. Yani üst
+proses önce sonlanırsa hortlaklık durumu oluşmamaktadır. Hortlaklık durumu "üst proses ve alt proses devam ederken, alt 
+proses sonlandığı hâlde üst prosesin wait uygulamaması durumunda" oluşmaktadır. Alt prosesin sonlandığını ve üst 
+prosesin de ``wait`` uygulamadan sonlandığını varsayalım. Bu durumda da zombie'lik *init* prosesi tarafından ortadan kaldırılmaktadır.
+
+fork/exec Kalıbı
+----------------
+
