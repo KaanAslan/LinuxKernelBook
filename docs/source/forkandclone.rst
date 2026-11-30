@@ -6,8 +6,16 @@ Bu bölümde Linux çekirdeğinde proseslerin ve thread'lerin yaratılması sür
 proseslerin ve thread'lerin kullanıcı modunda nasıl yaratıldığını anımsatacağız. Sonra bu süreçlerin çekirdek tarafını
 ele alacağız.
 
+Kullanıcı Modundaki Proses Kullanımına İlişkin Anımsatmalar
+===========================================================
+
+Bu başlık altında proses kullanımına ilişkin temel kavramları ve temel POSIX fonksiyonları hakkında anımsatıcı bilgiler 
+vereceğiz. Ayrıntılı bilgiler için **UNIX/Linux Sistem Programlama** kitabımıza başvurabilirsiniz:
+
+https://unixlinuxsysprogbook.readthedocs.io/
+
 fork Fonksiyonu
-===============
+---------------
 
 Bilindiği gibi UNIX türevi sistemlerde prosesler kullanıcı alanında ``fork`` isimli POSIX fonksiyonuyla yaratılmaktadır.
 ``fork`` fonksiyonunun prototipi şöyledir:
@@ -263,6 +271,115 @@ etmelisiniz. Programı çalıştırdığımızda şöyle bir çıktı elde edece
     Common code...
     Common code...
 
+fork/exec Kalıbı
+~~~~~~~~~~~~~~~~
+
+Tek başına ``fork`` işlemi eskiden thread'ler yokken bir işi birden fazla akışa yaptırmak için kullanılabiliyordu. Ancak
+artık tek başına ``fork`` uygulamanın bir anlamı kalmamıştır. Bu nedenle ``fork`` işlemini ``exec`` işlemleri
+izlemektedir. ``exec`` fonksiyonları çalışmakta olan programın bellek alanını ortadan kaldırıp yeni bir program
+dosyasını yükleyerek prosesin çalışmasına başka bir programla devam etmesini sağlamaktadır. POSIX standartlarında
+parametrik yapıları farklı olan 7 ``exec`` fonksiyonu bulunmaktadır:
+
+.. code-block:: c
+
+    execl
+    execle
+    execlp
+    execv
+    execve
+    execvp
+    fexecve
+
+Ayrıca POSIX standartlarında tanımlı olmasa da GNU C kütüphanesinde ``execvpe`` isimli bir ``exec`` fonksiyonu da
+bulunmaktadır. (Bu fonksiyon *glibc* kütüphanesinde olduğu için bu kütüphanenin kullanıldığı BSD gibi diğer UNIX türevi
+sistemlerde de bulunmaktadır. Ayrıca Linux sistemlerine özgü bir biçimde ``sys_execveat`` isimli bir sistem fonksiyonu
+da bulunmaktadır. glibc kütüphanesinde bu fonksiyon ``execveat`` ismiyle kullanılabilmektedir.) Biz genel olarak bu
+fonksiyonlara *exec fonksiyonları* diyeceğiz. Biz ``exec`` sistem fonksiyonlarının çekirdek gerçekleştirimini ayrı bir
+bölümde ayrıntılarıyla ele alacağız. Burada yalnızca bir anımsatma yapmak istiyoruz.
+
+``exec`` çağrısı başarılı olduğunda artık mevcut programın bellek alanı tamamen ortadan kaldırılmıştır. Onun yerine
+başka bir program dosyası yüklenip o program çalıştırılmaktadır. Dolayısıyla başarı durumunda ``exec`` fonksiyonları
+geri dönmemektedir.
+
+Görüldüğü gibi tek başına ``fork`` işlemi bir prosesin özdeş kopyasını oluşturmaktadır, tek başına ``exec`` işlemi de
+mevcut programın ortadan kaldırılıp başka bir programın çalışmasına yol açmaktadır. O halde hem kendi programımız devam
+etsin hem de başka bir program çalışsın istiyorsak ``fork`` ve ``exec`` çağrılarını birlikte kullanmalıyız. Buna
+``fork``/``exec`` kalıbı denilmektedir. ``fork``/``exec`` kalıbı şöyle uygulanmaktadır:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0) {
+        if (exec(....) == -1)
+            exit_sys("exec");
+    }
+    /* buraya yalnızca üst proses ulaşır */
+
+Burada ``fork`` ile alt proses yaratılmış ve alt proseste ``exec`` uygulanmıştır. Yukarıdaki kalıp ``&&`` operatörünün
+kısa devre özelliği ile aşağıdaki hâle de dönüştürülebilir:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0 && exec(....) == -1)
+        exit_sys("exec");
+    /* buraya yalnızca üst proses ulaşır */
+
+Bazı programcılar ``exec`` fonksiyonunu şöyle ele almaktadır:
+
+.. code-block:: c
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0) {
+        exec(....);
+        exit_sys("exec");       /* akışın buraya gelebilmesi için exec işleminin başarısız olması gerekir */
+    }
+
+Burada ``exec`` başarılıysa zaten kod ortadan kalkacaktır, ``exec`` başarısız olduğunda akış aşağıya geçecektir.
+
+Örneğin kabukta bir programı çalıştırırken kabuk programı önce ``fork`` yapar, alt proseste bizim belirttiğimiz programı
+``exec`` ile çalıştırır. UNIX türevi sistemlerde mevcut programı devam ettirerek başka bir programı çalıştırmanın başka
+bir yolu yoktur.
+
+``fork``/``exec`` kalıbında önce ``fork`` yapıp alt proseste ``exec`` uygulamanın ilk bakışta şöyle bir sorunu olduğu
+düşünülmektedir: ``fork`` işlemi sırasında üst prosesin özdeş bir kopyası çıkartılırken prosesin sanal bellek alanının
+da kopyası çıkartılmaktadır. Ancak hemen ``exec`` işlemi ile bu kopya ortadan kaldırılıp başka bir program dosyasına
+ilişkin bellek alanı oluşturulmaktadır. Burada ``fork`` işleminde gereksiz bir kopyalamanın yapıldığı sonucu
+çıkmaktadır. Gerçekten de eski UNIX türevi sistemlerde önce ``fork`` ile alt prosesin bellek alanının kopyasının
+çıkartılıp sonra ``exec`` ile bunun atılması bir etkinlik sorunu oluşturabiliyordu. Bu nedenle UNIX türevi sistemlere
+``vfork`` isminde bir fonksiyon da eklenmişti. ``vfork`` fonksiyonunun prototipi ``fork`` ile aynıdır:
+
+.. code-block:: c
+
+    #include <unistd.h>
+
+    pid_t vfork(void);
+
+``vfork`` üst prosesin bellek alanını kopyalamayan ``fork`` gibi işlem görmekteydi. Bu fonksiyon minimal ölçüde yalnızca
+birkaç sayfa kopyalıyordu. Bu nedenle ``vfork`` ile alt proses yaratıldıktan sonra ``exec`` yapmak ya da ``_exit``
+fonksiyonu ile prosesi sonlandırmak gerekiyordu.
+
+Ancak sayfalama ve sanal bellek mekanizmasına sahip işlemcilerin kullanıldığı modern UNIX türevi sistemlerde ``vfork``
+fonksiyonuna gereksinim ortadan kalkmıştır. Çünkü izleyen paragraflarda da göreceğimiz gibi zaten ``fork`` sırasında bu
+bakımdan önemli bir maliyet söz konusu olmamaktadır. ``vfork`` fonksiyonu POSIX 2008 ile POSIX standartlarından
+çıkartılmıştır.
+
+Burada önemli bir noktayı vurgulamak istiyoruz: ``fork`` işlemi sırasında asıl zaman kaybı sayfa tablolarının
+kopyalanması sırasında oluşmaktadır. Üst prosesin *VMA* nesnelerinin alt prosese kopyalanması önemli bir zaman kaybı
+oluşturmamaktadır.
+
+wait Fonksiyonları
+------------------
+
 UNIX türevi sistemlerde bir alt proses ``fork`` fonksiyonuyla yaratıldıktan sonra o alt proses sonlanana kadar blokede
 beklemek için ve alt prosesin çıkış kodunu (exit code) alabilmek için ``wait`` fonksiyonları denilen POSIX fonksiyonları
 kullanılmaktadır. POSIX standartlarında iki ``wait`` fonksiyonu vardır:
@@ -332,8 +449,8 @@ kitabımızda ele almıştık. Aşağıda bir alt proses yaratıp onun ``wait`` 
         exit(EXIT_FAILURE);
     }
 
-Alt Proseslerin Beklenmesi ve Çıkış Kodlarının Elde Edilmesi
-------------------------------------------------------------
+Alt Proseslerin Çıkış Kodları ve Hortlak Proses Kavramı
+-------------------------------------------------------
 
 UNIX türevi sistemlerde anımsanacağı gibi ismine *hortlak (zombie)* proses denilen önemli bir kavram vardır. Bir alt
 proses ``fork`` fonksiyonu ile yaratıldığında üst proses onun çıkış kodunu ``wait`` fonksiyonlarıyla almamışsa çekirdek
@@ -341,100 +458,293 @@ proses ``fork`` fonksiyonu ile yaratıldığında üst proses onun çıkış kod
 thread'ine ilişkin ``task_struct`` nesnesini) ve dolayısıyla PID değerini serbest bırakmamaktadır. Prosesin çıkış kodu
 izleyen bölümlerde de göreceğimiz gibi Linux sistemlerinde ``task_struct`` nesnesinden hareketle erişilen
 ``signal_struct`` nesnesinde saklanmaktadır. İşte alt proses yaratılıp üst proses ``wait`` fonksiyonlarıyla alt prosesin
-çıkış kodunu almazsa *kendisi bitmiş ama kontrol bloğu serbest bırakılmamış* bir proses durumu oluşmaktadır. Buna
+çıkış kodunu almazsa "kendisi bitmiş ama kontrol bloğu serbest bırakılmamış" bir proses durumu oluşmaktadır. Buna
 *hortlak (zombie)* proses denilmektedir. Bir program binlerce ``fork`` işlemi yapıyorsa ama onları ``wait``
 fonksiyonlarıyla beklemiyorsa sistemde çok sayıda hortlak proses oluşur, sistem kaynakları da (en azından PID değerleri
 de) tükenme noktasına gelebilir. Bu nedenle ``wait`` fonksiyonlarının uygulanması kritik önemdedir. Ancak ``wait``
 fonksiyonları üst prosesi de beklettiği için bazı uygulamalarda bu durum da arzu edilmeyebilir. Bu tür durumlarda
 *hortlak* oluşumunun otomatik olarak engellenmesi gerekir. Bunun UNIX türevi sistemlerde tipik olarak iki yolu vardır:
 
-1) Alt proses sonlandığında üst prosese gönderdiği ``SIGCHLD`` sinyali yoluyla.
+| **1.** Alt proses sonlandığında üst prosese gönderdiği ``SIGCHLD`` sinyali yoluyla.
 
-2) Baştan çekirdeğe *ben proses yaratıyorum ama bunun çıkış kodunu almayacağım* demek suretiyle. Bu durumda çekirdek alt
+| **2.** Baştan çekirdeğe "ben proses yaratıyorum ama bunun çıkış kodunu almayacağım" demek suretiyle. Bu durumda çekirdek alt
    proses sonlandığında onun proses kontrol bloğu dahil olmak üzere bütün kaynaklarını boşaltmaktadır.
 
 Peki üst proses alt prosesten önce sonlanırsa ne olur? İşte üst prosesi sonlanmış olan alt proseslere *öksüz (orphan)
 prosesler* denilmektedir. Bir proses öksüz hâle gelince çekirdek prosesin üst prosesi olarak ``1`` numaralı PID'ye sahip
-olan *init* prosesini atamaktadır. *init* prosesi de alt proses sonlandığında onun kaynaklarını boşaltmaktadır. Yani üst
+olan ``init`` prosesini atamaktadır. ``init`` prosesi de alt proses sonlandığında onun kaynaklarını boşaltmaktadır. Yani üst
 proses önce sonlanırsa hortlaklık durumu oluşmamaktadır. Hortlaklık durumu "üst proses ve alt proses devam ederken, alt 
-proses sonlandığı hâlde üst prosesin wait uygulamaması durumunda" oluşmaktadır. Alt prosesin sonlandığını ve üst 
-prosesin de ``wait`` uygulamadan sonlandığını varsayalım. Bu durumda da zombie'lik *init* prosesi tarafından ortadan kaldırılmaktadır.
+proses sonlandığı hâlde üst prosesin ``wait`` uygulamaması durumunda" oluşmaktadır. Alt prosesin sonlandığını ve üst 
+prosesin de ``wait`` uygulamadan sonlandığını varsayalım. Bu durumda da hortlaklık durumu ``init`` prosesi tarafından ortadan 
+kaldırılmaktadır.
 
-fork/exec Kalıbı
-----------------
+pthread_create Fonksiyonu
+-------------------------
 
-Tek başına ``fork`` işlemi eskiden thread'ler yokken bir işi birden fazla akışa yaptırmak için kullanılabiliyordu. Ancak
-artık tek başına ``fork`` uygulamanın bir anlamı kalmamıştır. Bu nedenle ``fork`` işlemini ``exec`` işlemleri
-izlemektedir. ``exec`` fonksiyonları çalışmakta olan programın bellek alanını ortadan kaldırıp yeni bir program
-dosyasını yükleyerek prosesin çalışmasına başka bir programla devam etmesini sağlamaktadır. POSIX standartlarında
-parametrik yapıları farklı olan 7 ``exec`` fonksiyonu bulunmaktadır:
-
-.. code-block:: c
-
-    execl
-    execle
-    execlp
-    execv
-    execve
-    execvp
-    fexecve
-
-Ayrıca POSIX standartlarında tanımlı olmasa da GNU C kütüphanesinde ``execvpe`` isimli bir ``exec`` fonksiyonu da
-bulunmaktadır. (Bu fonksiyon *glibc* kütüphanesinde olduğu için bu kütüphanenin kullanıldığı BSD gibi diğer UNIX türevi
-sistemlerde de bulunmaktadır. Ayrıca Linux sistemlerine özgü bir biçimde ``sys_execveat`` isimli bir sistem fonksiyonu
-da bulunmaktadır. glibc kütüphanesinde bu fonksiyon ``execveat`` ismiyle kullanılabilmektedir.) Biz genel olarak bu
-fonksiyonlara *exec fonksiyonları* diyeceğiz. Biz ``exec`` sistem fonksiyonlarının çekirdek gerçekleştirimini ayrı bir
-bölümde ayrıntılarıyla ele alacağız. Burada yalnızca bir anımsatma yapmak istiyoruz.
-
-``exec`` çağrısı başarılı olduğunda artık mevcut programın bellek alanı tamamen ortadan kaldırılmıştır. Onun yerine
-başka bir program dosyası yüklenip o program çalıştırılmaktadır. Dolayısıyla başarı durumunda ``exec`` fonksiyonları
-geri dönmemektedir.
-
-Görüldüğü gibi tek başına ``fork`` işlemi bir prosesin özdeş kopyasını oluşturmaktadır, tek başına ``exec`` işlemi de
-mevcut programın ortadan kaldırılıp başka bir programın çalışmasına yol açmaktadır. O halde hem kendi programımız devam
-etsin hem de başka bir program çalışsın istiyorsak ``fork`` ve ``exec`` çağrılarını birlikte kullanmalıyız. Buna
-fork/exec kalıbı denilmektedir. fork/exec kalıbı şöyle uygulanmaktadır:
+Thread'ler kullanıcı modunda *pthread* denilen POSIX kütüphanesi yoluyla yaratılmaktadır. *pthread* kütüphanesindeki tüm
+thread fonksiyonlarının başı ``pthread_`` ile başlatılmaktadır. *pthread* kütüphanesinde thread'ler ``pthread_create``
+isimli POSIX fonksiyonuyla yaratılmaktadır:
 
 .. code-block:: c
 
-    pid_t pid;
+    #include <pthread.h>
+
+    int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine) (void *), void *arg);
+
+Fonksiyonun birinci parametresi yaratılacak thread'i temsil eden thread ID değerinin yerleştirileceği ``pthread_t``
+türünden nesnenin adresini almaktadır. Thread ID değerleri sistem genelinde değil proses genelinde *tek (unique)* değer
+belirtmektedir. ``pthread_t`` türü ``<pthread.h>`` ve ``<sys/types.h>`` dosyaları içerisinde herhangi bir tür olarak
+(yapı türleri de dahil olmak üzere) ``typedef`` edilmiş olmak zorundadır.
+
+Fonksiyonun ikinci parametresi thread yaratım özelliklerini belirtmektedir. Bu parametreye ``NULL`` adres geçilebilir.
+Bu durumda thread varsayılan özelliklerle yaratılmaktadır. Fonksiyonun üçüncü parametresi thread akışının başlatılacağı
+fonksiyonun adresini almaktadır. Thread fonksiyonlarının geri dönüş değerleri ve parametreleri ``void *`` türünden olmak
+zorundadır. Son parametre ise thread fonksiyonuna geçirilecek argümanı belirtmektedir. Eğer thread fonksiyonuna bir
+argüman geçirilmeyecekse bu parametreye ``NULL`` adres geçirilebilir.
+
+POSIX'in pthread kütüphanesindeki fonksiyonların hiçbiri ``errno`` değişkenini set etmemektedir. Bu fonksiyonlar genel
+olarak başarı durumunda ``0`` değerine, başarısızlık durumunda ``errno`` değerinin kendisine geri dönmektedir.
+
+Tipik bir thread yaratımı şöyle yapılabilir:
+
+.. code-block:: c
+
+    pthread_t tid;
+    int result;
     /* ... */
 
-    if ((pid = fork()) == -1)
-        exit_sys("fork");
-    if (pid == 0) {
-        if (exec(....) == -1)
-            exit_sys("exec");
+    if ((result = pthread_create(&tid, NULL, thread_proc, NULL)) != 0) {
+        printf("pthread_create: %s\n", strerror(result));
+        exit(EXIT_FAILURE);
     }
-    /* buraya yalnızca üst proses ulaşır */
 
-Burada ``fork`` ile alt proses yaratılmış ve alt proseste ``exec`` uygulanmıştır. Yukarıdaki kalıp ``&&`` operatörünün
-kısa devre özelliği ile aşağıdaki hâle de dönüştürülebilir:
+Hortlaklık durumu kavramsal olarak thread'ler için de söz konusudur. Thread'leri beklemek için ``pthread_join``
+fonksiyonu kullanılmaktadır:
 
 .. code-block:: c
 
-    pid_t pid;
+    #include <pthread.h>
+
+    int pthread_join(pthread_t thread, void **retval);
+
+Fonksiyonun birinci parametresi beklenecek thread'in ID değerini, ikinci parametresi thread fonksiyonunun geri
+döndürdüğü adresin yerleştirileceği göstericinin adresini almaktadır. Bu ikinci parametreye ``NULL`` adres geçilebilir.
+Bu durumda fonksiyon thread'in çıkış kodunu vermez. Fonksiyon başarı durumunda 0 değerine, başarısızlık durumunda
+``errno`` değerine geri dönmektedir. Örneğin:
+
+.. code-block:: c
+
+    pthread_t tid;
+    int result;
     /* ... */
 
-    if ((pid = fork()) == -1)
-        exit_sys("fork");
-    if (pid == 0 && exec(....) == -1)
-        exit_sys("exec");
-    /* buraya yalnızca üst proses ulaşır */
+    if ((result = pthread_create(&tid, NULL, thread_proc, NULL)) != 0) {
+        printf("pthread_create: %s\n", strerror(result));
+        exit(EXIT_FAILURE);
+    }
 
-Bazı programcılar ``exec`` fonksiyonunu şöyle ele almaktadır:
+    /* ... */
+
+    if ((result = pthread_join(tid, NULL)) != 0) {
+        printf("pthread_join: %s\n", strerror(result));
+        exit(EXIT_FAILURE);
+    }
+
+Linux sistemlerinde thread sonlandığında ``pthread_join`` uygulanmamış olsa bile thread'e ilişkin ``task_struct``
+nesnesi serbest bırakılmaktadır. Bu konunun ayrıntılarını **Proseslerin ve Thread'lerin Sonlandırılması** bölümünde ele
+alacağız.
+
+Proses ve Thread Yaratan Sistem Fonksiyonları
+=============================================
+
+Linux sistemlerinde yeni bir proses yaratmak için çekirdekte ``sys_fork`` isimli sistem fonksiyonu bulunmaktadır. Ancak
+Linux sistemlerinde aslında proses ve thread yaratımı için kullanılan asıl taban sistem fonksiyonu ``sys_clone`` (ve
+daha gelişmiş biçimi olan ``sys_clone3``) sistem fonksiyonudur. ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları
+zaten ``sys_fork`` fonksiyonunun tüm işlevselliğini de sağlamaktadır. (Eskiden Linux'un IA64 port'larında ``sys_clone2``
+fonksiyonu vardı. Bu nedenle daha sonra tasarlanmış olan clone sistem fonksiyonuna ``sys_clone3`` ismi verilmiştir.
+Artık ``sys_clone2`` hiçbir port'ta bulunmamaktadır.) *glibc* kütüphanesinde ``sys_clone`` fonksiyonunu çağıran
+``clone`` isimli bir kütüphane fonksiyonu da bulunmaktadır. Tabii ``clone`` fonksiyonu POSIX standartlarında yoktur.
+
+Çekirdekte aslında ``sys_fork``, ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları ortak bir biçimde ``kernel_clone``
+fonksiyonunu çağırmaktadır. Güncel çekirdeklerde ``sys_fork`` fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle
+tanımlanmıştır:
 
 .. code-block:: c
 
-    if ((pid = fork()) == -1)
-        exit_sys("fork");
-    if (pid == 0) {
-        exec(....);
-        exit_sys("exec");       /* akışın buraya gelebilmesi için exec işleminin başarısız olması gerekir */
+    #ifdef __ARCH_WANT_SYS_FORK
+    SYSCALL_DEFINE0(fork)
+    {
+    #ifdef CONFIG_MMU
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    #else
+        /* can not support in nommu mode */
+        return -EINVAL;
+    #endif
+    }
+    #endif
+
+Buradaki ``CONFIG_MMU`` makrosu kontrolü çıkartılırsa fonksiyon şu görünümde olacaktır:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE0(fork)
+    {
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
     }
 
-Burada ``exec`` başarılıysa zaten kod ortadan kalkacaktır, ``exec`` başarısız olduğunda akış aşağıya geçecektir.
+Görüldüğü gibi ``kernel_clone`` fonksiyonu ``kernel_clone_args`` isimli bir yapı nesnesinin adresini parametre olarak
+almaktadır. ``kernel_clone`` fonksiyonunu çağıran fonksiyonlar ``kernel_clone_args`` türünden yapı nesnesini oluşturup
+fonksiyona aktarmaktadır. ``kernel_clone`` fonksiyonu çekirdek modülleri ve aygıt sürücüler için export edilmemiştir. 
 
-Örneğin kabukta bir programı çalıştırırken kabuk programı önce ``fork`` yapar, alt proseste bizim belirttiğimiz programı
-``exec`` ile çalıştırır. UNIX türevi sistemlerde mevcut programı devam ettirerek başka bir programı çalıştırmanın başka
-bir yolu yoktur.
+``sys_clone`` fonksiyonu güncel çekirdeklerde yine ``kernel/fork.c`` dosyası içerisinde eskiye doğru uyuma ilişkin
+makrolarla farklı parametrik yapılara ilişkin ayrı ayrı tanımlanmıştır. Mevcut çekirdeklerdeki tanımı şöyledir:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+                    int __user *, parent_tidptr,
+                    int __user *, child_tidptr,
+                    unsigned long, tls)
+    {
+        struct kernel_clone_args args = {
+            .flags = (lower_32_bits(clone_flags) & ~CSIGNAL),
+            .pidfd = parent_tidptr,
+            .child_tid = child_tidptr,
+            .parent_tid = parent_tidptr,
+            .exit_signal = (lower_32_bits(clone_flags) & CSIGNAL),
+            .stack = newsp,
+            .tls = tls,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Görüldüğü gibi aslında ``sys_clone`` aldığı parametreleri ``kernel_clone_args`` nesnesine yerleştirip ``kernel_clone``
+fonksiyonunu çağırmaktadır.
+
+``sys_clone3`` sistem fonksiyonu ``sys_clone`` sistem fonksiyonunun daha fazla olanak sunan bir biçimidir. Bu sistem
+fonksiyonu çekirdeğe 5.3 versiyonuyla eklenmiştir. Bu fonksiyon güncel çekirdeklerde ``kernel/fork.c`` dosyası
+içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE2(clone3, struct clone_args __user *, uargs, size_t, size)
+    {
+        int err;
+
+        struct kernel_clone_args kargs;
+        pid_t set_tid[MAX_PID_NS_LEVEL];
+
+    #ifdef __ARCH_BROKEN_SYS_CLONE3
+    #warning clone3() entry point is missing, please fix
+        return -ENOSYS;
+    #endif
+
+        kargs.set_tid = set_tid;
+
+        err = copy_clone_args_from_user(&kargs, uargs, size);
+        if (err)
+            return err;
+
+        if (!clone3_args_valid(&kargs))
+            return -EINVAL;
+
+        return kernel_clone(&kargs);
+    }
+
+Bu fonksiyon da görüldüğü gibi ``kernel_clone`` fonksiyonunu çağırmaktadır. Ancak parametre olarak ``kernel_clone``
+fonksiyonunun kullandığı ``kernel_clone_args`` yapısı türünden bir gösterici parametresine sahiptir. ``sys_clone``
+sistem fonksiyonu ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının tüm elemanlarını
+doldurmamaktadır. Ancak ``sys_clone3`` sistem fonksiyonu bu olanağı vermektedir. ``sys_clone3`` sistem fonksiyonu
+*glibc* kütüphanesi tarafından sarmalanmamıştır. Ancak ``syscall`` isimli *glibc* fonksiyonu yoluyla kullanıcı modundan
+çağrılabilmektedir. ``kernel_clone_args`` yapısı ``include/linux/sched/task.h`` dosyası içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    struct kernel_clone_args {
+        u64 flags;
+        int __user *pidfd;
+        int __user *child_tid;
+        int __user *parent_tid;
+        const char *name;
+        int exit_signal;
+        u32 kthread:1;
+        u32 io_thread:1;
+        u32 user_worker:1;
+        u32 no_files:1;
+        unsigned long stack;
+        unsigned long stack_size;
+        unsigned long tls;
+        pid_t *set_tid;
+        /* Number of elements in *set_tid */
+        size_t set_tid_size;
+        int cgroup;
+        int idle;
+        int (*fn)(void *);
+        void *fn_arg;
+        struct cgroup *cgrp;
+        struct css_set *cset;
+        unsigned int kill_seq;
+    };
+
+Peki ``sys_fork`` ile ``sys_clone`` ve ``sys_clone3`` arasında ne fark vardır? İşte yukarıda da belirttiğimiz gibi
+aslında ``sys_clone`` ve ``sys_clone3`` hem proses hem thread yaratımında kullanılan esnek yapıda genel bir
+fonksiyondur. ``sys_fork`` bunların özel bir kullanımı gibidir. Eskiden *glibc* kütüphanesi ``fork`` fonksiyonunda
+``sys_fork`` sistem fonksiyonunu çağırırdı. Ancak belli bir süreden sonra doğrudan ``sys_clone`` fonksiyonunu çağırır
+hâle getirildi.
+
+Ayrıca çekirdekte ``kernel/fork.c`` dosyası içerisinde ``user_mode_thread`` isimli bir fonksiyon da bulunmaktadır. Bu
+fonksiyon da yine ``kernel_clone`` fonksiyonunu çağırmaktadır:
+
+.. code-block:: c
+
+    pid_t user_mode_thread(int (*fn)(void *), void *arg, unsigned long flags)
+    {
+        struct kernel_clone_args args = {
+            .flags = ((flags | CLONE_VM | CLONE_UNTRACED) & ~CSIGNAL),
+            .exit_signal = (flags & CSIGNAL),
+            .fn = fn,
+            .fn_arg = arg,
+        };
+
+        return kernel_clone(&args);
+    }
+
+``user_mode_thread`` fonksiyonu tipik olarak çekirdek içerisinde kullanıcı modundaki proses için thread yaratmaktadır.
+Görüldüğü gibi bu fonksiyonların hepsi aslında en genel fonksiyon olan ``kernel_clone`` fonksiyonunu çağırmaktadır.
+``user_mode_thread`` fonksiyonu çekirdek modülleri ve aygıt sürücüler için export edilmemiştir. Çekirdek modülleri ve
+aygıt sürücüler içerisinde kullanıcı modu proseslerine ilişkin thread'lerin yaratılması mevcut Linux çekirdeklerinde
+mümkün değildir.
+
+Çekirdek thread'i yaratmak için çekirdek modülleri ve aygıt sürücüler tarafından kullanılan ``kernel_thread`` isimli
+bir çekirdek fonksiyonu da bulunmaktadır. Bu fonksiyon thread'i bir proses bağlamında değil, çekirdeğin bir thread'i
+gibi yaratmaktadır. Güncel çekirdeklerde ``kernel/fork.c`` dosyasında şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    pid_t kernel_thread(int (*fn)(void *), void *arg, const char *name, unsigned long flags)
+    {
+        struct kernel_clone_args args = {
+            .flags = ((flags | CLONE_VM | CLONE_UNTRACED) & ~CSIGNAL),
+            .exit_signal = (flags & CSIGNAL),
+            .fn = fn,
+            .fn_arg = arg,
+            .name = name,
+            .kthread = 1,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Yukarıda da belirttiğimiz gibi ``kernel_clone`` ve ``user_mode_thread`` fonksiyonları çekirdek modülleri ve aygıt
+sürücüleri için export edilmemiştir ancak ``kernel_thread`` fonksiyonu export edilmiştir.
+
+
