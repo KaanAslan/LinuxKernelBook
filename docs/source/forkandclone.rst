@@ -6,8 +6,8 @@ Bu bölümde Linux çekirdeğinde proseslerin ve thread'lerin yaratılması sür
 proseslerin ve thread'lerin kullanıcı modunda nasıl yaratıldığını anımsatacağız. Sonra bu süreçlerin çekirdek tarafını
 ele alacağız.
 
-Kullanıcı Modundaki Proses Kullanımına İlişkin Anımsatmalar
-===========================================================
+Kullanıcı Modundaki Proses ve Thread İşlemlerine İlişkin Anımsatmalar
+=====================================================================
 
 Bu başlık altında proses kullanımına ilişkin temel kavramları ve temel POSIX fonksiyonları hakkında anımsatıcı bilgiler 
 vereceğiz. Ayrıntılı bilgiler için **UNIX/Linux Sistem Programlama** kitabımıza başvurabilirsiniz:
