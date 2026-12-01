@@ -260,7 +260,7 @@ define edilmiştir. Bunları aşağıda bir tablo biçiminde veriyoruz:
 
 .. image:: _static/gfp-flags-table.png
    :align: center
-   :width: 65%
+   :width: 60%
 
 Linux çekirdek kodlamasında başı ``__`` ile başlayan değişkenlerin "aşağı seviyeli kodlar
 tarafından kullanıldığını" anımsayınız. Yukarıdaki bayraklar ince ayar için kullanılmaktadır.
@@ -271,7 +271,7 @@ aşağıdaki tabloda veriyoruz:
 
 .. image:: _static/gfp-composite-flags-table.png
    :align: center
-   :width: 60%
+   :width: 57%
 
 Programcılar genellikle bu yüksek seviyeli bayrakları kullanmaktadır. Örneğin ``GFP_ATOMIC``,
 ``GFP_KERNEL``, ``GFP_USER``, ``GFP_DMA``, ``GFP_DMA32`` en çok kullanılan yüksek seviyeli
@@ -2109,7 +2109,7 @@ açıklıyoruz:
 .. figure:: _static/kmem-cache-alloc-failures.png
    :alt: kmem_cache_alloc başarısızlık nedenleri
    :align: center
-   :width: 60%
+   :width: 55%
 
 Eğer bu fonksiyonlar başka fonksiyonların içerisinde çağrılmışsa başarısızlık durumunda çağrımın
 yapıldığı fonksiyonun ``-ENOMEM`` değeri ile geri döndürülmesi uygun olur.
@@ -2450,7 +2450,7 @@ Bu dosyaların içerdiği bilgileri aşağıdaki tabloda veriyoruz:
 .. figure:: _static/sysfs-slab-files-table.png
   :alt: /sys/kernel/slab/ dosyaları
   :align: center
-  :width: 70%
+  :width: 65%
 
 Fiziksel Bellekte Ardışıl Olmayan Tahsisatlar
 =============================================
