@@ -747,4 +747,234 @@ gibi yaratmaktadır. Güncel çekirdeklerde ``kernel/fork.c`` dosyasında şöyl
 Yukarıda da belirttiğimiz gibi ``kernel_clone`` ve ``user_mode_thread`` fonksiyonları çekirdek modülleri ve aygıt
 sürücüleri için export edilmemiştir ancak ``kernel_thread`` fonksiyonu export edilmiştir.
 
+fork ce clone İşlemlerinin Çekirdek Gerçekleştirimi
+===================================================
+
+Proses ve thread yaratma işlemlerini Linux çekirdeği ana hatlarıyla kabaca üç aşamada yapmaktadır:
+
+| **1.** Çekirdek alt proses ya da thread için yeni bir ``task_struct`` nesnesi tahsis eder.
+| **2.** Üst prosesin (thread söz konusu olduğunda onu yaratan thread'in) ``task_struct`` nesnesinin içeriğini yeni yaratılan
+   ``task_struct`` nesnesine kopyalar.
+| **3.** Yeni yaratılan ve kopyalanmış olan ``task_struct`` nesnesinde çeşitli düzeltmeler yapar.
+
+Çekirdeğin öğrenci ödevi gibi olan 0.01 versiyonunda ``kernel/system_call.s`` dosyası içerisindeki ``fork`` sistem
+fonksiyonu ``copy_process`` isimli fonksiyonu çağırmaktadır:
+
+.. code-block:: asm
+   :force:
+
+   _sys_fork:
+       call _find_empty_process
+       testl %eax,%eax
+       js 1f
+       push %gs
+       pushl %esi
+       pushl %edi
+       pushl %ebp
+       pushl %eax
+       call _copy_process
+       addl $20,%esp
+   1:  ret
+
+``copy_process`` fonksiyonu da ``kernel/fork.c`` içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    int copy_process(int nr,long ebp,long edi,long esi,long gs,long none,
+                     long ebx,long ecx,long edx,
+                     long fs,long es,long ds,
+                     long eip,long cs,long eflags,long esp,long ss)
+    {
+        struct task_struct *p;
+        int i;
+        struct file *f;
+
+        p = (struct task_struct *) get_free_page();
+        if (!p)
+            return -EAGAIN;
+        *p = *current;                      /* NOTE! this doesn't copy the supervisor stack */
+        p->state = TASK_RUNNING;
+        p->pid = last_pid;
+        p->father = current->pid;
+        p->counter = p->priority;
+        p->signal = 0;
+        p->alarm = 0;
+        p->leader = 0;                      /* process leadership doesn't inherit */
+        p->utime = p->stime = 0;
+        p->cutime = p->cstime = 0;
+        p->start_time = jiffies;
+        p->tss.back_link = 0;
+        p->tss.esp0 = PAGE_SIZE + (long) p;
+        p->tss.ss0 = 0x10;
+        p->tss.eip = eip;
+        p->tss.eflags = eflags;
+        p->tss.eax = 0;
+        p->tss.ecx = ecx;
+        p->tss.edx = edx;
+        p->tss.ebx = ebx;
+        p->tss.esp = esp;
+        p->tss.ebp = ebp;
+        p->tss.esi = esi;
+        p->tss.edi = edi;
+        p->tss.es = es & 0xffff;
+        p->tss.cs = cs & 0xffff;
+        p->tss.ss = ss & 0xffff;
+        p->tss.ds = ds & 0xffff;
+        p->tss.fs = fs & 0xffff;
+        p->tss.gs = gs & 0xffff;
+        p->tss.ldt = _LDT(nr);
+        p->tss.trace_bitmap = 0x80000000;
+        if (last_task_used_math == current)
+            __asm__("fnsave %0"::"m" (p->tss.i387));
+        if (copy_mem(nr,p)) {
+            free_page((long) p);
+            return -EAGAIN;
+        }
+        for (i = 0; i < NR_OPEN; i++)
+            if (f = p->filp[i])
+                f->f_count++;
+        if (current->pwd)
+            current->pwd->i_count++;
+        if (current->root)
+            current->root->i_count++;
+        set_tss_desc(gdt+(nr<<1)+FIRST_TSS_ENTRY,&(p->tss));
+        set_ldt_desc(gdt+(nr<<1)+FIRST_LDT_ENTRY,&(p->ldt));
+        task[nr] = p;                       /* do this last, just in case */
+        return last_pid;
+    }
+
+Kod kabaca incelendiğinde önce yeni bir ``task_struct`` nesnesinin yaratıldığı görülmektedir:
+
+.. code-block:: c
+
+    p = (struct task_struct *) get_free_page();
+    if (!p)
+        return -EAGAIN;
+
+Tabii o zamanlar dilimli tahsisat sistemi (slab allocator) olmadığı için ``task_struct`` nesnesi sayfa tahsisatı yoluyla
+tahsis edilmiştir. Kodda daha sonra ``fork`` işlemini yapan prosesin ``task_struct`` nesnesinin yeni yaratılan
+``task_struct`` nesnesine kopyalandığını görüyoruz:
+
+.. code-block:: c
+
+    *p = *current;    /* NOTE! this doesn't copy the supervisor stack */
+
+Bundan sonra yukarıda da belirttiğimiz gibi artık yeni yaratılan ``task_struct`` nesnesi üzerinde düzeltmeler
+yapılmıştır. Zaman içerisinde ayrıntılarda pek çok değişiklik yapılmıştır. Ancak hâlâ çekirdekte bu ana yöntem
+izlenmektedir. Biz burada güncel çekirdekleri dikkate alacağız.
+
+Güncel çekirdeklerde yukarıda da belirttiğimiz gibi taban sistem fonksiyonları ``sys_clone`` ve ``sys_clone3``
+fonksiyonlarıdır. Kullanıcı modundaki *glibc* kütüphanesinin ``clone`` fonksiyonu da doğrudan ``sys_clone`` sistem
+fonksiyonunu çağırmaktadır. Öte yandan yukarıda da gördüğünüz gibi ``sys_clone`` fonksiyonu da aslında ``kernel_clone``
+fonksiyonunun bir sarmalayıcısıdır. O halde güncel çekirdeklerdeki yaratım yapan asıl taban fonksiyon ``kernel_clone``
+fonksiyonudur.
+
+Güncel çekirdeklerde yukarıda da belirttiğimiz gibi taban sistem fonksiyonları ``sys_clone`` ve ``sys_clone3``
+fonksiyonlarıdır. Kullanıcı modundaki *glibc* kütüphanesinin ``clone`` fonksiyonu da doğrudan ``sys_clone`` sistem
+fonksiyonunu çağırmaktadır. Öte yandan yukarıda da gördüğünüz gibi ``sys_clone`` fonksiyonu da aslında ``kernel_clone``
+fonksiyonunun bir sarmalayıcısıdır. O halde güncel çekirdeklerdeki yaratım yapan asıl taban fonksiyon ``kernel_clone``
+fonksiyonudur.
+
+Üst prosesin (ya da thread'ler söz konusu olduğunda thread'i yaratan thread'in) ``task_struct`` yapısı yeni yaratılan
+``task_struct`` nesnesine kopyalandığında ``task_struct`` içerisindeki göstericilerin içerisindeki adresler kopyalanmış
+olur. Bu tür kopyalamalara *sığ kopyalama (shallow copy)* dendiğini anımsayınız. Örneğin anımsanacağı gibi prosesin
+sanal bellek alanına ilişkin bilgiler ``mm_struct`` nesnesi içerisinde tutulmaktadır ve ``task_struct`` içerisindeki
+``mm`` göstericisi bu nesneyi göstermektedir. Sığ kopyalama yapıldığında yeni ``task_struct`` nesnesinin ``mm`` elemanı
+da aynı nesneyi gösterir hâle gelmektedir:
+
+.. figure:: _static/task-struct-shallow-copy.png
+   :align: center
+   :width: 70%
+
+Eğer bu sığ kopyalama böyle bırakılırsa bu durumda üst proses ile alt proses aynı bellek alanını kullanır. Bu da thread
+anlamına gelmektedir. Çünkü thread'lerin proseslerden en önemli farklılığı (ama tek farklılığı değil) aynı bellek
+alanını kullanmasıdır (Ancak thread'lerin ayrı stack'leri olduğunu anımsayınız). Burada bir noktaya dikkatinizi çekmek
+istiyoruz. Sığ kopyalama yapılmak istense bile yine kopyalanmış nesneler üzerinde birtakım düzeltmelerin yapılması
+gerekebilmektedir. Örneğin pek çok nesnenin bir kullanım sayacı vardır. Kullanım sayacı o nesneyi kaç göstericinin
+gösterdiğini belirtmektedir. Sığ kopyalama yapıldıktan sonra nesnenin kullanım sayacının da artırılması gerekmektedir.
+
+İşte ``sys_clone`` fonksiyonunda ve onun çağırdığı ``kernel_clone`` fonksiyonunda hangi ``task_struct`` elemanlarının
+sığ kopyalanacağı hangilerinin derin kopyalanacağı fonksiyonun ``flags`` parametresiyle belirtilmektedir.
+
+``kernel_clone`` fonksiyonunun gerçekleştirimini anlayabilmek için önce onun sarmalayıcısı olan ``sys_clone`` sistem
+fonksiyonunun işlevselliğini ele alalım. Yukarıda da belirttiğimiz gibi aslında ``sys_clone`` fonksiyonu da *glibc*
+kütüphanesinde ``clone`` fonksiyonu tarafından sarmalanmıştır:
+
+.. figure:: _static/clone-call-chain.png
+   :align: center
+   :width: 75%
+
+``clone`` fonksiyonunun prototipi şöyledir:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+    #include <sched.h>
+
+    int clone(int (*fn)(void *), void *child_stack, int flags, void *arg, ...
+              /* pid_t *ptid, struct user_desc *tls, pid_t *ctid */ );
+
+Prototipin sonundaki ``...`` (ellipsis) atomuna dikkat ediniz. Fonksiyon değişken sayıda argüman alabilmektedir.
+Açıklama satırında belirtilen ``ptid``, ``tls`` ve ``ctid`` parametreleri ``flags`` parametresinde ilgili bayraklar
+girilmişse fonksiyon tarafından kullanılmaktadır.
+
+Fonksiyonun parametrelerine ilişkin kısa açıklamaları aşağıdaki tabloda veriyoruz:
+
+.. figure:: _static/clone-parametreleri-table.png
+   :align: center
+   :width: 60%
+
+Fonksiyonun birinci parametresi yeni yaratılacak alt proses ya da thread akışının başlatılacağı fonksiyonu
+belirtmektedir. Aslında ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının da ``fn`` isimli bir
+elemanı vardır. Ancak bu ``fn`` elemanı ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları tarafından
+doldurulmamaktadır. Bu elemanın ``NULL`` olarak bırakılması
+*yeni yaratılan akışın kernel_clone fonksiyonunun bitişinden başlatılacağı yani akışın kullanıcı modundan devam edeceği*
+anlamına gelmektedir. Yukarıda da belirttiğimiz gibi ``sys_clone`` ve ``sys_clone3`` (dolayısıyla *glibc* ``clone``
+fonksiyonu) bu ``fn`` elemanını doldurmayıp ``NULL`` olarak bırakmaktadır. *glibc* kütüphanesinin ``clone`` fonksiyonuna
+adresi geçirilen fonksiyon ise akış sistem fonksiyonundan dönünce ``clone`` fonksiyonunun kendisi tarafından
+çağrılmaktadır. ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının ``fn`` elemanı çekirdek
+içerisindeki fonksiyonların adreslerini tutmak için bulundurulmuştur. Bu eleman ``kernel_thread`` gibi bazı çekirdek
+fonksiyonları tarafından akışın çekirdeğin bir fonksiyonundan başlatılması amacıyla kullanılmaktadır.
+
+*glibc* kütüphanesindeki ``clone`` fonksiyonu sembolik makine dilinde 64 bit Intel mimarisi için şöyle yazılmıştır:
+
+.. code-block:: asm
+
+    ENTRY (__clone)
+        testq   %rdi,%rdi          /* fn == NULL ? -> EINVAL */
+        jz      SYSCALL_ERROR_LABEL
+        testq   %rsi,%rsi          /* stack == NULL ? -> EINVAL */
+        jz      SYSCALL_ERROR_LABEL
+
+        andq    $-16, %rsi         /* psABI 16-byte alignment */
+        movq    %rcx, -8(%rsi)     /* arg -> new stack */
+        subq    $16, %rsi
+        movq    %rdi, 0(%rsi)      /* fn  -> new stack */
+
+        movq    %rdx, %rdi         /* flags */
+        ...
+        movl    $SYS_ify(clone), %eax
+        syscall
+
+        testq   %rax,%rax
+        jl      SYSCALL_ERROR_LABEL
+        jz      L(thread_start)    /* child: rax == 0 */
+        ret                        /* parent: rax == child TID */
+
+    L(thread_start):
+        xorl    %ebp, %ebp         /* mark outermost frame */
+        popq    %rax               /* fn  */
+        popq    %rdi               /* arg */
+        call    *%rax
+        movq    %rax, %rdi         /* fn's return value -> exit status */
+        movl    $SYS_ify(exit), %eax
+        syscall                    /* exit (thread), not exit_group */
+
+Burada önce ``sys_clone`` sistem fonksiyonu çağrılmıştır. Sistem fonksiyonu geri döndüğünde de parametre olarak verilen
+``fn`` fonksiyonu çağrılmıştır. Eğer akış ``fn`` fonksiyonundan geri dönerse bu kez ``sys_exit`` sistem fonksiyonunun
+çağrıldığına dikkat ediniz. Yani görüldüğü gibi aslında yeni akış ``sys_clone`` sistem fonksiyonunun sonundan
+başlatılmaktadır ve bu ``fn`` fonksiyonunun çağrılması kütüphane tarafından yapılmaktadır.
+
+
+
 
