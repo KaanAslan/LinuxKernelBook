@@ -1041,3 +1041,83 @@ fonksiyonunu çağırmaktadır. ``sys_clone`` fonksiyonu ise tıpkı ``fork`` fo
 proseste alt prosesin PID değeri ile alt proseste  0 değeriyle geri dönmektedir. Ancak *glibc* ``clone`` fonksiyonu
 zaten bu durumu ele alıp alt proseste parametresiyle aldığı fonksiyonu çağırmaktadır.
 
+*glibc* kütüphanesinin ``clone`` fonksiyonu yukarıda da belirttiğimiz gibi aslında doğrudan ``sys_clone`` sistem
+fonksiyonunu çağırmamaktadır. *glibc* ``clone`` fonksiyonu bir sarma fonksiyon durumundadır. Bizden akışın başlatılacağı
+fonksiyonun adresini ve stack adresini istemektedir. Halbuki biz örneğin ``fork`` etkisi yaratmak istediğimizde bu
+parametrelerin ``sys_clone`` fonksiyonuna geçirilmesini istemeyiz. Bu durumda kullanıcı modunda bazen bizim *glibc*
+``clone`` fonksiyonunu değil doğrudan ``sys_clone`` fonksiyonunu çağırmamız gerekebilir. Ayrıca yukarıda da
+belirttiğimiz gibi ``sys_clone3`` isimli daha aşağı seviyeli (yani doğrudan ``kernel_clone`` fonksiyonunun talep ettiği
+``kernel_clone_args`` parametresi alan) sistem fonksiyonu da bulunmaktadır. Ancak yukarıda da belirttiğimiz gibi
+kullanıcı modundan çağırabileceğimiz ``sys_clone3`` sistem fonksiyonunu sarmalayan bir *glibc* kütüphane fonksiyonu
+yoktur. Tabii biz istersek bu sistem fonksiyonunu *glibc* kütüphanesindeki ``syscall`` fonksiyonu yoluyla da
+çağırabiliriz. Aşağıda ``syscall`` fonksiyonu yoluyla ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonlarını çağıran
+sarma fonksiyon örnekleri verilmiştir:
+
+.. code-block:: c
+
+    pid_t sys_clone(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    {
+        return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
+    }
+
+    pid_t sys_clone3(struct clone_args *args, size_t size)
+    {
+        return (pid_t)syscall(SYS_clone3, args, size);
+    }
+
+Buradaki ``clone_args`` yapısı ``<linux/sched.h>`` dosyası içerisinde tanımlanmıştır. ``clone_args`` yapısı çekirdeğin
+kullandığı ``kernel_clone_args`` yapısı ile bire bir aynı değildir, ancak ona benzemektedir:
+
+.. code-block:: c
+
+    struct clone_args {
+        __aligned_u64 flags;
+        __aligned_u64 pidfd;
+        __aligned_u64 child_tid;
+        __aligned_u64 parent_tid;
+        __aligned_u64 exit_signal;
+        __aligned_u64 stack;
+        __aligned_u64 stack_size;
+        __aligned_u64 tls;
+        __aligned_u64 set_tid;       /* 5.5 */
+        __aligned_u64 set_tid_size;  /* 5.5 */
+        __aligned_u64 cgroup;        /* 5.7 */
+    };
+
+``sys_clone3`` sistem fonksiyonunun kodunu yukarıda vermiştik. Yeniden anımsatmak istiyoruz:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE2(clone3, struct clone_args __user *, uargs, size_t, size)
+    {
+        int err;
+
+        struct kernel_clone_args kargs;
+        pid_t set_tid[MAX_PID_NS_LEVEL];
+
+    #ifdef __ARCH_BROKEN_SYS_CLONE3
+    #warning clone3() entry point is missing, please fix
+        return -ENOSYS;
+    #endif
+
+        kargs.set_tid = set_tid;
+
+        err = copy_clone_args_from_user(&kargs, uargs, size);
+        if (err)
+            return err;
+
+        if (!clone3_args_valid(&kargs))
+            return -EINVAL;
+
+        return kernel_clone(&kargs);
+    }
+
+Görüldüğü gibi ``sys_clone3`` sistem fonksiyonu ``copy_clone_args_from_user`` çağrısı ile ``clone_args`` yapısı
+içerisindeki elemanları ``kernel_clone_args`` yapısına yerleştirmektedir.
+
+Burada bir noktaya dikkatinizi çekmek istiyoruz. *glibc* kütüphanesinin ``clone`` fonksiyonunun ``flags`` parametresi ve
+``sys_clone`` sistem fonksiyonunun ``flags`` parametresi düşük anlamlı byte'ında üst prosese yollanacak sinyalin
+numarasını almaktadır. ``sys_clone`` sistem fonksiyonu bu byte'ı ``kernel_clone_args`` yapısının ``exit_signal``
+elemanına atayıp ``kernel_clone`` fonksiyonunu çağırmaktadır. ``sys_clone3`` fonksiyonunun böyle bir ``flags``
+parametresi yoktur. Dolayısıyla bu sinyal numarası ``clone_args`` yapısının ``flags`` elemanına değil doğrudan
+``exit_signal`` elemanına yerleştirilmelidir.
