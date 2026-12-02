@@ -975,6 +975,69 @@ Burada önce ``sys_clone`` sistem fonksiyonu çağrılmıştır. Sistem fonksiyo
 çağrıldığına dikkat ediniz. Yani görüldüğü gibi aslında yeni akış ``sys_clone`` sistem fonksiyonunun sonundan
 başlatılmaktadır ve bu ``fn`` fonksiyonunun çağrılması kütüphane tarafından yapılmaktadır.
 
+``clone`` fonksiyonunun ``stack`` parametresi stack alanının sonunun adresini (yani stack alanının en yüksek adresini)
+almaktadır. Stack alanının yukarıya doğru büyüdüğünü anımsayınız:
 
+.. figure:: _static/clone-stack-area.png
+   :align: center
+   :width: 70%
 
+Bu stack alanı ``malloc`` fonksiyonuyla ya da doğrudan ``mmap`` fonksiyonuyla tahsis edilebilir.
+
+Fonksiyonun ``flags`` parametresi hangi ``task_struct`` elemanlarının sığ kopyalanacağını belirtmektedir. Default
+durumda ``task_struct`` elemanları derin kopyalanmaktadır. ``flags`` parametresi için kullanılabilecek bayraklar
+şunlardır:
+
+.. figure:: _static/clone-flags-table.png
+   :align: center
+   :width: 70%
+
+Örneğin fonksiyonun ``flags`` parametresine ``CLONE_VM`` bayrağı girilirse yeni yaratılan ``task_struct`` nesnesinin
+``mm`` elemanı üst prosesin (ya da thread'in) ``task_struct`` nesnesinin ``mm`` elemanı ile aynı ``mm_struct`` nesnesini
+gösteriyor durumda olur. Thread yaratmak için bu bayrak kullanılmaktadır. Örneğin ``CLONE_FILES`` bayrağı
+``task_struct`` içerisindeki ``files_struct`` nesnesini gösteren ``files`` elemanının sığ kopyalanacağını yani
+paylaşılacağını belirtmektedir. Thread'lerin ayrı bir dosya betimleyici tablosu yoktur. Dolayısıyla thread'ler
+yaratırken bu bayrak da girilmektedir. ``CLONE_FS`` üst prosesin (ya da thread'in) ``task_struct`` yapısındaki ``fs``
+göstericisinin gösterdiği ``fs_struct`` nesnesinin paylaşılacağını belirtmektedir. ``fs_struct`` içerisinde prosesin kök
+dizininin, çalışma dizininin, ``umask`` değerinin tutulduğunu anımsayınız. ``CLONE_SIGHAND`` bayrağı yeni yaratılan
+prosesin üst proses ile aynı sinyal eylemlerine sahip olacağını belirtmektedir. Yani üst prosesin sinyal eylemleri
+(``sighand_struct`` nesnesi) alt proses tarafından da kullanılmaktadır. ``CLONE_THREAD`` bayrağı yeni yaratılan
+``task_struct`` nesnesinin prosesin thread listesine yerleştirilmesi gerektiğini belirtmektedir. Bir thread prosesin
+hangi thread'i tarafından yaratılmış olursa olsun yeni yaratılan thread'in ``task_struct`` nesnesinin üst nesnesi
+prosesin ana thread'i olmaktadır. ``CLONE_THREAD`` bu etkiyi de yaratmaktadır. Thread'ler ``CLONE_THREAD`` bayrağı
+kullanılarak yaratılmaktadır. ``CLONE_PARENT`` bayrağı yeni yaratılan ``task_struct`` nesnesinin üst prosesini,
+``clone`` çağrısını yapan proses değil, ``clone`` çağrısını yapan prosesin üst prosesi yapar. Yani yeni yaratılan
+``task_struct`` nesnesi ``clone`` çağrısını yapan prosesin alt prosesi değil, kardeşi (sibling) olur. Örneğin B
+``task_struct`` nesnesi C ``task_struct`` nesnesini ``clone`` ile yaratıyor olsun. B ``task_struct`` nesnesinin üst
+prosesinin A ``task_struct`` nesnesi olduğunu varsayalım. ``CLONE_PARENT`` kullanılmazsa şu durum oluşacaktır:
+
+.. figure:: _static/clone-parent-default-tree.png
+   :align: center
+   :width: 22%
+
+``CLONE_PARENT`` kullanılırsa durum şöyle olacaktır:
+
+.. figure:: _static/clone-parent-flag-tree.png
+   :align: center
+   :width: 20%  
+
+``CLONE_THREAD`` bayrağı zaten bu etkiyi de yaratmaktadır. Ancak ``CLONE_THREAD`` aynı zamanda yeni yaratılan
+``task_struct`` nesnesini prosesin thread listesine de eklemektedir.
+
+``flags`` parametresinin en düşük anlamlı byte'ı alt proses (ya da thread) bittiğinde onu yaratan prosese (ya da
+thread'e) gönderilecek sinyalin numarasını belirtmektedir. Tipik olarak proses yaratımında alt proses sonlandığında üst
+prosese ``SIGCHLD`` sinyalini göndermektedir. Eğer en düşük anlamlı byte 0 girilirse alt proses (ya da thread)
+sonlandığında üst prosese (ya da thread'e) sinyal göndermemektedir. Örneğin hedef bir thread yaratmaksa ``flags``
+parametresinin düşük anlamlı byte'ı 0'da tutulur. Çünkü thread'ler sonlandığında üst thread'e sinyal göndermezler.
+Tabii yukarıdaki bayrakların hepsinde düşük anlamlı byte'ların bitleri 0 durumundadır.
+
+Fonksiyonun dördüncü parametresi birinci parametrede girilen fonksiyona geçirilecek argümanı belirtmektedir.
+
+Fonksiyonun geri kalan üç parametresi bazı bayrakların kullanılması durumunda girilmektedir.
+
+Fonksiyon başarı durumunda yaratılan ``task_struct`` nesnesinin PID değerine, başarısızlık durumunda -1  değerine
+geri dönmektedir. Burada bir noktaya dikkat ediniz. *glibc* ``clone`` fonksiyonu kendi içerisinde ``sys_clone``
+fonksiyonunu çağırmaktadır. ``sys_clone`` fonksiyonu ise tıpkı ``fork`` fonksiyonunda olduğu gibi başarı durumunda üst
+proseste alt prosesin PID değeri ile alt proseste  0 değeriyle geri dönmektedir. Ancak *glibc* ``clone`` fonksiyonu
+zaten bu durumu ele alıp alt proseste parametresiyle aldığı fonksiyonu çağırmaktadır.
 
