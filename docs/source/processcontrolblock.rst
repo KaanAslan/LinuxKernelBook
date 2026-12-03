@@ -472,7 +472,7 @@ thread'i yaratan thread'in ``task_struct`` nesnesinin adresini tutmaktadır:
        /* ... */
    };
 
-Burada ``real_parent`` üst prosese ilişkin thread'in ``task_struct`` nesnesinin adresini tutmaktadır.
+Burada ``real_parent`` üst prosesin ana thread'inin ``task_struct`` nesnesinin adresini tutmaktadır.
 Normalde ``real_parent`` elemanı ile ``parent`` elemanı aynı ``task_struct`` nesnesini gösterir. Ancak
 seyrek durumlarda (örneğin debug işlemlerinde ve *ptrace* işlemlerinde) geçici olarak ``parent`` başka
 bir ``task_struct`` nesnesini de (reparenting işlemi) gösteriyor durumda olabilmektedir.
