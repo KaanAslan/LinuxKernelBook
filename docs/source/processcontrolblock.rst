@@ -156,6 +156,14 @@ düşünülmüştür. Bu nedenle yalnızca prosesler için değil thread'ler iç
 oluşturulmaktadır. Tabii işletim sistemi bir prosesin thread'lerini izleyen paragraflarda göreceğimiz
 biçimde bağlı listelerde tutmaktadır.
 
+.. note::
+
+   Burada Linux çekirdek terminolojisi bağlamında bir noktaya dikkat çekmek istiyoruz. Yukarıda da belirttiğimiz gibi
+   Linux çekirdeğinde hem prosesler için hem de thread'ler için ``task_struct`` nesneleri oluşturulmaktadır. İşte ortak
+   bir terim oluşturmak için çekirdek terminolojisinde ``task_struct`` nesnesine sahip her varlığa *görev (task)*
+   denilmektedir. Yani ``task_struct`` nesnesine sahip varlıkların hepsi Linux çekirdeğine göre birer görevdir. Bu
+   nedenle görevlerin kontrol yapılarına ``task_struct`` ismi verilmiştir.
+
 Prosesler Arasındaki Altlık-Üstlük İlişkisi
 ===========================================
 
@@ -243,6 +251,7 @@ nesnelerini gösteriyor olacaktır.
 
 current Makrosu 
 ===================
+
 Thread'lerin de tıpkı prosesler gibi ``task_struct`` nesnelerine sahip olduğunu belirtmiştik. Peki
 işletim sisteminin çizelgeleyici (scheduler) alt sistemi neleri çizelgelemektedir? İşte çizelgeleyici
 alt sistem aslında yalnızca thread'leri yani thread'lere ilişkin ``task_struct`` nesnelerini
