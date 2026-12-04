@@ -922,7 +922,7 @@ Fonksiyonun parametrelerine ilişkin kısa açıklamaları aşağıdaki tabloda 
 
 .. figure:: _static/clone-parametreleri-table.png
    :align: center
-   :width: 60%
+   :width: 55%
 
 Fonksiyonun birinci parametresi yeni yaratılacak alt proses ya da thread akışının başlatılacağı fonksiyonu
 belirtmektedir. Aslında ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının da ``fn`` isimli bir
@@ -980,7 +980,7 @@ almaktadır. Stack alanının yukarıya doğru büyüdüğünü anımsayınız:
 
 .. figure:: _static/clone-stack-area.png
    :align: center
-   :width: 70%
+   :width: 65%
 
 Bu stack alanı ``malloc`` fonksiyonuyla ya da doğrudan ``mmap`` fonksiyonuyla tahsis edilebilir.
 
@@ -990,7 +990,7 @@ durumda ``task_struct`` elemanları derin kopyalanmaktadır. ``flags`` parametre
 
 .. figure:: _static/clone-flags-table.png
    :align: center
-   :width: 70%
+   :width: 60%
 
 Örneğin fonksiyonun ``flags`` parametresine ``CLONE_VM`` bayrağı girilirse yeni yaratılan ``task_struct`` nesnesinin
 ``mm`` elemanı üst prosesin (ya da thread'in) ``task_struct`` nesnesinin ``mm`` elemanı ile aynı ``mm_struct`` nesnesini
