@@ -732,7 +732,7 @@ istiyoruz:
     };
 
 .. image:: _static/zone-free-area-tree.png
-   :width: 65% 
+   :width: 55% 
 
 Aslında sayfa tahisat işlemlerinde "belli bir düğümün, belli bölgesinin, belli bir göç türü" hedef alınarak süreç 
 başlatılmaktadır. İşte ``alloc_pages`` gibi fonksiyonların birinci parametresindeki bayraklar bu tespitin
@@ -794,13 +794,13 @@ için ``__GFP_RECLAIMABLE`` bayrağının da eklenmesi gerekmektedir. Dilimli ta
 tahsisat sistemi ile tahsis edilmektedir. Örneğin:
 
 .. image:: _static/kmem-cache-alloc-reclaimable.png
-   :width: 70%
+   :width: 60%
 
 Aşağıdaki tabloda ``MIGRATE_UNMOVABLE`` , ``MIGRATE_MOVABLE`` ve ``MIGRATE_RECLAIMABLE`` göç türlerini karşılaştırıyoruz:
 
 .. image:: _static/migrate-type-comparison-table.png
    :align: center
-   :width: 85%
+   :width: 88%
 
 ``MIGRATE_HIGHATOMIC`` göç türü yüksek öncelikli, bloke olmaması gereken kodların kullanması amacıyla
 oluşturulmuş özel bir ikiz blok tahsisat sistemidir.
