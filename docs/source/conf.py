@@ -19,6 +19,9 @@ templates_path = ['_templates']
 exclude_patterns = []
 
 language = 'tr'
+html_baseurl = "https://linuxkernelbook.readthedocs.io/tr/latest/"   
+html_title = "Linux Kernel - İşletim Sistemlerinin Tasarımı ve Gerçekleştirilmesi"
+
 
 # -- HTML çıktı seçenekleri ----------------------------------------------
 html_theme = 'sphinx_rtd_theme'

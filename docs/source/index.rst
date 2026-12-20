@@ -4,6 +4,10 @@
 **Linux Kernel - İşletim Sistemlerinin Tasarımı ve Gerçekleştirilmesi**
 #######################################################################
 
+.. meta::
+   :description: Linux çekirdeği üzerinden işletim sistemlerinin tasarımı ve gerçekleştirilmesi: proses yönetimi, çizelgeleme, sanal bellek, dosya sistemi, çekirdek senkronizasyonu ve aygıt sürücüleri üzerine Türkçe kitap.
+   :keywords: linux kernel, linux çekirdeği, çekirdek, kernel, işletim sistemleri, işletim sistemlerinin tasarımı, işletim sistemi nedir, proses yönetimi, çizelgeleme, bağlamsal geçiş, bekleme kuyrukları, sanal bellek, sayfalama, buddy allocator, slab allocator, sayfa önbelleği, page cache, tampon önbelleği, buffer cache, dosya sistemi, çekirdek senkronizasyonu, çekirdek veri yapıları, aygıt sürücüler, çekirdek modülleri, Linux programlama
+   
 .. rst-class:: lead
 
    Bu kitap **Kaan ASLAN** ve **Sebahat ERSOY** tarafından *C ve Sistem Programcıları Derneği*'ndeki **Kaan ASLAN** tarafından verilen 
