@@ -549,7 +549,7 @@ Evre-2: Dentry ve Inode Nesnelerinin Geri Alımı
 duralım. *Evre-2*'de önce ``dentry`` nesneleri sonra ``inode`` nesneleri geri alınmaktadır. Biz de bu bölümde önce ``dentry``
 nesnelerinin geri alım mekanizmasını sonra ``inode`` nesnelerinin geri alım mekanizmasını inceleyeceğiz.
 
-Dentry Nesnekerinin Geri Alımı
+Dentry Nesnelerinin Geri Alımı
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Eskiden ``dentry`` önbelleğinin geri alımı için tüm ``dentry`` nesnelerine ilişkin ``dentry_unused`` isimli

@@ -747,7 +747,7 @@ gibi yaratmaktadır. Güncel çekirdeklerde ``kernel/fork.c`` dosyasında şöyl
 Yukarıda da belirttiğimiz gibi ``kernel_clone`` ve ``user_mode_thread`` fonksiyonları çekirdek modülleri ve aygıt
 sürücüleri için export edilmemiştir ancak ``kernel_thread`` fonksiyonu export edilmiştir.
 
-fork ce clone İşlemlerinin Çekirdek Gerçekleştirimi
+fork ve clone İşlemlerinin Çekirdek Gerçekleştirimi
 ===================================================
 
 Proses ve thread yaratma işlemlerini Linux çekirdeği ana hatlarıyla kabaca üç aşamada yapmaktadır:
