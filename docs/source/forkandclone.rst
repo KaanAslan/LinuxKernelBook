@@ -1055,12 +1055,12 @@ sarma fonksiyon örnekleri verilmiştir:
 
 .. code-block:: c
 
-    pid_t sys_clone(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    pid_t sys_clone_wrapper(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
     {
         return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
     }
 
-    pid_t sys_clone3(struct clone_args *args, size_t size)
+    pid_t sys_clone3_wrapper(struct clone_args *args, size_t size)
     {
         return (pid_t)syscall(SYS_clone3, args, size);
     }
@@ -1121,3 +1121,230 @@ numarasını almaktadır. ``sys_clone`` sistem fonksiyonu bu byte'ı ``kernel_cl
 elemanına atayıp ``kernel_clone`` fonksiyonunu çağırmaktadır. ``sys_clone3`` fonksiyonunun böyle bir ``flags``
 parametresi yoktur. Dolayısıyla bu sinyal numarası ``clone_args`` yapısının ``flags`` elemanına değil doğrudan
 ``exit_signal`` elemanına yerleştirilmelidir.
+
+Şimdi biz ``fork`` işlemini ``clone`` mekanizmasıyla yapmak isteyelim. Bunun için ``sys_clone`` ya da ``sys_clone3``
+sistem fonksiyonlarına bir ``CLONE_XXX`` bayrağının girilmesine gerek yoktur. Tek yapılacak şey alt proses sonlandığında
+üst prosese ``SIGCHLD`` sinyalinin gönderilmesini sağlamaktır. Yukarıda da belirttiğimiz gibi *glibc* kütüphanesinin
+``clone`` sarma fonksiyonu bizden fonksiyon adresi ve stack adresi istemektedir. Halbuki ``fork`` semantiği böyle
+değildir. Bu nedenle ``fork`` işlemi için biz *glibc* ``clone`` fonksiyonunu doğrudan kullanamayız. Ancak ``sys_clone``
+ve ``sys_clone3`` sistem fonksiyonlarıyla bunu yapabiliriz. ``sys_fork`` sistem fonksiyonunun da zaten aynı
+``kernel_clone`` fonksiyonunu çağırdığını anımsayınız:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE0(fork)
+    {
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Biz ``fork`` işlemini aşağıdaki gibi ``sys_clone3`` sistem fonksiyonunu çağırarak gerçekleştirebiliriz:
+
+.. code-block:: c
+
+    pid_t sys_clone3_wrapper(struct clone_args *args, size_t size)
+    {
+        return (pid_t)syscall(SYS_clone3, args, size);
+    }
+
+    pid_t myfork(void)
+    {
+        struct clone_args args = {.exit_signal = SIGCHLD};
+
+        return sys_clone3_wrapper(&args, sizeof(args));
+    }
+
+Aşağıda örneği bütünsel olarak veriyoruz:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sys/syscall.h>
+    #include <linux/sched.h>
+    #include <unistd.h>
+    #include <signal.h>
+    #include <sys/wait.h>
+
+    void exit_sys(const char *msg);
+
+    pid_t sys_clone3_wrapper(struct clone_args *args, size_t size)
+    {
+        return (pid_t)syscall(SYS_clone3, args, size);
+    }
+
+    pid_t myfork(void)
+    {
+        struct clone_args args = {.exit_signal = SIGCHLD};
+
+        return sys_clone3_wrapper(&args, sizeof(args));
+    }
+
+    int main(void)
+    {
+        pid_t pid;
+
+        if ((pid = myfork()) == -1)
+            exit_sys("myfork");
+
+        if (pid == 0) {
+            printf("child process...\n");
+        }
+        else {
+            printf("parent process...\n");
+            if (waitpid(pid, NULL, 0) == -1)
+                exit_sys("waitpid");
+        }
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Şimdi de ``sys_clone`` fonksiyonu ile ``fork`` işlemini yapalım. Bunun için ``sys_clone`` fonksiyonunda yalnızca
+``flags`` parametresi için ``SIGCHLD`` değerini argüman olarak girip diğer parametreleri 0 ya da ``NULL`` olarak
+bırakabiliriz. Örneğin:
+
+.. code-block:: c
+
+    pid_t sys_clone(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    {
+        return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
+    }
+
+    if ((pid = sys_clone(SIGCHLD, 0, NULL, NULL, 0)) == -1)
+        exit_sys("sys_clone");
+
+``sys_clone`` fonksiyonunun aldığı parametreleri ``kernel_clone_args`` yapısına yerleştirerek ``kernel_clone``
+fonksiyonunu çağırdığını anımsayınız:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+                    int __user *, parent_tidptr,
+                    int __user *, child_tidptr,
+                    unsigned long, tls)
+    {
+        struct kernel_clone_args args = {
+            .flags = (lower_32_bits(clone_flags) & ~CSIGNAL),
+            .pidfd = parent_tidptr,
+            .child_tid = child_tidptr,
+            .parent_tid = parent_tidptr,
+            .exit_signal = (lower_32_bits(clone_flags) & CSIGNAL),
+            .stack = newsp,
+            .tls = tls,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Aşağıda örneği bütünsel olarak veriyoruz:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sys/syscall.h>
+    #include <linux/sched.h>
+    #include <unistd.h>
+    #include <signal.h>
+    #include <sys/wait.h>
+
+    void exit_sys(const char *msg);
+
+    pid_t sys_clone_wrapper(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    {
+        return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
+    }
+
+    pid_t myfork(void)
+    {
+        return sys_clone_wrapper(SIGCHLD, 0, NULL, NULL, 0);
+    }
+
+    int main(void)
+    {
+        pid_t pid;
+
+        if ((pid = myfork()) == -1)
+            exit_sys("myfork");
+
+        if (pid == 0) {
+            printf("child process...\n");
+        }
+        else {
+            printf("parent process...\n");
+            if (waitpid(pid, NULL, 0) == -1)
+                exit_sys("waitpid");
+        }
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Şimdi de *glibc* kütüphanesindeki sarma ``clone`` fonksiyonu ile thread yaratmaya bir örnek verelim. Thread yaratmak
+için aşağıdaki ``CLONE_XXX`` bayraklarını kullanabiliriz:
+
+.. code-block:: c
+
+    flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+            CLONE_THREAD | CLONE_SYSVSEM |
+            CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
+
+Bu bayraklardan görüldüğü gibi yaratılan yeni ``task_struct`` içerisindeki önemli alanlar onu yaratan ``task_struct``
+nesnesindeki alanlardan sığ kopyalama yoluyla alınmaktadır. Bu bayraklarla yeni yaratılan thread akışı onu yaratan
+akıştaki aynı bellek alanını, aynı dosya sistemi bilgilerini, aynı açık dosyaları kullanmaktadır. Yaratım şöyle
+yapılabilir:
+
+.. code-block:: c
+
+    void *stack;
+    int flags;
+    int pid;
+
+    stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (stack == MAP_FAILED)
+        exit_sys("mmap");
+
+    /*
+    if ((stack = malloc(STACK_SIZE)) == NULL) {
+        fprintf(stderr, "cannot allocate memory!..\n");
+        exit(EXIT_FAILURE);
+    }
+    */
+
+    flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+            CLONE_THREAD | CLONE_SYSVSEM |
+            CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
+
+    if ((pid = clone(proc_start, (char *)stack + STACK_SIZE, flags, NULL)) == -1)
+        exit_sys("clone");
+
+Burada ``stack`` için alan ``mmap`` fonksiyonuyla tahsis edilmiştir. Aslında bu tahsisatı biz ``malloc`` fonksiyonuyla
+da yapabilirdik. Zaten ``malloc`` fonksiyonu da 128 KB'tan büyük alanları ``mmap`` ile tahsis etmektedir. ``mmap``
+çağrısındaki ``MAP_STACK`` bayrağı da aslında gerekli değildir. Bu bayrağın önemli bir işlevi yoktur. Güncel
+çekirdeklerde yalnızca tahsisatın büyük sayfalar (huge pages) kullanılarak yapılmasını engellemektedir.
+
+Burada bir noktaya daha dikkatinizi çekmek istiyoruz. ``CLONE_THREAD`` bayrağı girildiğinde yaratılan akış bir alt
+proses durumunda olmadığı için onun beklenmesi de ``wait`` fonksiyonlarıyla yapılamamaktadır. POSIX kütüphanesindeki
+``pthread_join`` fonksiyonu bu beklemeyi futex mekanizmasını kullanarak yapmaktadır.
+
+Örnek bütünsel olarak aşağıda verilmiştir.
+
