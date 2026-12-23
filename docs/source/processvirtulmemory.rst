@@ -609,7 +609,7 @@ anahtarı ile ``90`` anahtarı arasındadır. Bu durumda ``p2`` göstericisinin 
 .. figure:: _static/btree-pointer-ranges-table.png
    :align: center
    :class: fig-mapping4
-   :width: 45%
+   :width: 43%
 
 Gerçekleştirimde tipik olarak anahtarlar ve düğümler birer dizi içerisinde tutulmaktadır. 
 
@@ -717,13 +717,13 @@ parametresine göre değişebilmektedir. 64 bit sistemlerde şöyledir:
 
 .. figure:: _static/maple-node-slots-64bit-table.png
    :align: center
-   :width: 60%
+   :width: 57%
 
 32 bit sistemlerde ise şöyledir:
 
 .. figure:: _static/maple-node-slots-32bit-table.png
    :align: center
-   :width: 60%
+   :width: 57%
 
 Burada pivot sözcüğü anahtar anlamında kullanılmaktadır. pivot sayısının gösterici sayısından (slot sayısından) bir
 eksik olduğuna dikkat ediniz. Çekirdek kodlarında kullanılan slot sayısına ilişkin makrolar şunlardır:
@@ -864,7 +864,7 @@ yaprak düğümü görüyorsunuz:
 
 .. figure:: _static/maple-leaf-node-example.png
    :align: center
-   :width: 77%
+   :width: 75%
 
 Bu düğümden ne anlaşılmaktadır? Bu düğüm ``0x405000`` ile ``0x627FFF`` arasındaki bölgeyi tutmaktadır. ``pivot[0]``
 değerinin ``0x5FFFFF`` olduğuna ve ``slot[0]``'ın ``NULL`` adres içerdiğine dikkat ediniz. Bu durumda ``0x405000`` ile

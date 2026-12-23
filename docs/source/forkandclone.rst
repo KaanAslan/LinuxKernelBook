@@ -747,9 +747,6 @@ gibi yaratmaktadır. Güncel çekirdeklerde ``kernel/fork.c`` dosyasında şöyl
 Yukarıda da belirttiğimiz gibi ``kernel_clone`` ve ``user_mode_thread`` fonksiyonları çekirdek modülleri ve aygıt
 sürücüleri için export edilmemiştir ancak ``kernel_thread`` fonksiyonu export edilmiştir.
 
-fork ve clone İşlemlerinin Çekirdek Gerçekleştirimi
-===================================================
-
 Proses ve thread yaratma işlemlerini Linux çekirdeği ana hatlarıyla kabaca üç aşamada yapmaktadır:
 
 | **1.** Çekirdek alt proses ya da thread için yeni bir ``task_struct`` nesnesi tahsis eder.
@@ -1346,5 +1343,271 @@ Burada bir noktaya daha dikkatinizi çekmek istiyoruz. ``CLONE_THREAD`` bayrağ�
 proses durumunda olmadığı için onun beklenmesi de ``wait`` fonksiyonlarıyla yapılamamaktadır. POSIX kütüphanesindeki
 ``pthread_join`` fonksiyonu bu beklemeyi futex mekanizmasını kullanarak yapmaktadır.
 
-Örnek bütünsel olarak aşağıda verilmiştir.
+Örneği bütünsel olarak aşapıda veriyoruz:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sched.h>
+    #include <unistd.h>
+    #include <sys/mman.h>
+
+    #define STACK_SIZE    (4096 * 4096)    /* 16 MB */
+
+    int proc_start(void *arg);
+    void exit_sys(const char *msg);
+
+    int main(void)
+    {
+        void *stack;
+        int flags;
+        int pid;
+
+        stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+        if (stack == MAP_FAILED)
+            exit_sys("mmap");
+
+        /*
+        if ((stack = malloc(STACK_SIZE)) == NULL) {
+            fprintf(stderr, "cannot allocate memory!..\n");
+            exit(EXIT_FAILURE);
+        }
+        */
+
+        flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+                CLONE_THREAD | CLONE_SYSVSEM |
+                CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
+
+        if ((pid = clone(proc_start, (char *)stack + STACK_SIZE, flags, NULL)) == -1)
+            exit_sys("clone");
+
+        for (int i = 0; i < 10; ++i) {
+            printf("main thread: %d\n", i);
+            sleep(1);
+        }
+
+        return 0;
+    }
+
+    int proc_start(void *arg)
+    {
+        for (int i = 0; i < 10; ++i) {
+            printf("created thread: %d\n", i);
+            sleep(1);
+        }
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Peki bir thread'i biz *glibc* kütüphanesinin sarma fonksiyonu yerine doğrudan ``sys_clone`` ya da ``sys_clone3`` sistem
+fonksiyonlarıyla nasıl yaratabilirdik? Bu sistem fonksiyonları akışı çekirdek içerisinden başlatmaktadır. Dolayısıyla
+thread akışının bir fonksiyondan başlatılabilmesi için *glibc* kütüphanesindeki ``clone`` fonksiyonu gibi bir sarma fonksiyonun
+yazılması gerekir.
+
+fork ve clone Sistem Fonksiyonlarının Gerçekleştirimi
+=====================================================
+
+Şimdi çekirdekte ``sys_fork`` ve ``sys_clone``, ``sys_clone3`` gibi sistem fonksiyonlarının gerçekleştirimi üzerinde
+duralım. Daha önce de belirttiğimiz gibi aslında bu sistem fonksiyonları farklı argümanlarla ``kernel_clone``
+fonksiyonunu çağırmaktadır. Yani çekirdekteki ana ``clone`` işlevselliği ``kernel_clone`` fonksiyonu tarafından
+sağlanmaktadır. Bu fonksiyonun export edilmediğini söylemiştik. ``kernel_clone`` fonksiyonunun parametrik yapısı
+şöyledir:
+
+.. code-block:: c
+
+    pid_t kernel_clone(struct kernel_clone_args *args);
+
+Fonksiyonun ``kernel_clone_args`` isimli bir yapı nesnesinin adresini aldığını daha önce de belirtmiştik. Dolayısıyla
+aslında ``sys_fork``, ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları aldıkları parametreleri ``kernel_clone_args``
+nesnesine yerleştirip ``kernel_clone`` fonksiyonunu çağırmaktadır. Bu fonksiyonların güncel çekirdeklerdeki
+tanımlamalarını tazelemek amacıyla aşağıda yeniden veriyoruz:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+                    int __user *, parent_tidptr,
+                    int __user *, child_tidptr,
+                    unsigned long, tls)
+    {
+        struct kernel_clone_args args = {
+            .flags = (lower_32_bits(clone_flags) & ~CSIGNAL),
+            .pidfd = parent_tidptr,
+            .child_tid = child_tidptr,
+            .parent_tid = parent_tidptr,
+            .exit_signal = (lower_32_bits(clone_flags) & CSIGNAL),
+            .stack = newsp,
+            .tls = tls,
+        };
+
+        return kernel_clone(&args);
+    }
+
+    SYSCALL_DEFINE0(fork)
+    {
+    #ifdef CONFIG_MMU
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    #else
+        /* can not support in nommu mode */
+        return -EINVAL;
+    #endif
+    }
+
+    SYSCALL_DEFINE2(clone3, struct clone_args __user *, uargs, size_t, size)
+    {
+        int err;
+
+        struct kernel_clone_args kargs;
+        pid_t set_tid[MAX_PID_NS_LEVEL];
+
+    #ifdef __ARCH_BROKEN_SYS_CLONE3
+    #warning clone3() entry point is missing, please fix
+        return -ENOSYS;
+    #endif
+
+        kargs.set_tid = set_tid;
+
+        err = copy_clone_args_from_user(&kargs, uargs, size);
+        if (err)
+            return err;
+
+        if (!clone3_args_valid(&kargs))
+            return -EINVAL;
+
+        return kernel_clone(&kargs);
+    }
+
+``sys_clone3`` fonksiyonunun çağırdığı ``copy_clone_args_from_user`` fonksiyonu kullanıcı alanındaki ``clone_args``
+yapısının içeriğini çekirdekteki ``kernel_clone_args`` yapısına kopyalamaktadır.
+
+``kernel_clone`` fonksiyonu başarı durumunda yeni yaratılan ``task_struct`` nesnesinin ``pid`` değerine, başarısızlık
+durumunda ise negatif ``errno`` değerine geri dönmektedir.
+
+Konuya girişte de belirttiğimiz gibi ``fork`` ya da ``clone`` işlemleri önce çağrıyı yapan thread'in ``task_struct``
+nesnesini yeni oluşturulan ``task_struct`` nesnesine kopyalayıp sonra diğer düzeltme işlemlerini yapmaktadır.
+``kernel_clone`` fonksiyonunun temel çağrı zinciri şöyledir:
+
+.. figure:: _static/kernel-clone-call-graph.png
+   :width: 90%
+
+Burada ana işlemin ``copy_process`` fonksiyonu tarafından yapıldığını görüyorsunuz. ``copy_process`` fonksiyonu
+çağrılmadan önce bazı kontroller yapılmıştır. Güncel çekirdeklerde ``kernel_clone`` fonksiyonu ``kernel/fork.c`` dosyası
+içerisinde aşağıdaki gibi tanımlanmıştır:
+
+.. code-block:: c
+
+    pid_t kernel_clone(struct kernel_clone_args *args)
+    {
+        u64 clone_flags = args->flags;
+        struct completion vfork;
+        struct pid *pid;
+        struct task_struct *p;
+        int trace = 0;
+        pid_t nr;
+
+        /*
+         * Creating an empty mount namespace implies creating a new mount
+         * namespace.  Set this before copy_process() so that the
+         * CLONE_NEWNS|CLONE_FS mutual exclusion check works correctly.
+         */
+        if (clone_flags & CLONE_EMPTY_MNTNS) {
+            clone_flags |= CLONE_NEWNS;
+            args->flags = clone_flags;
+        }
+
+        /*
+         * For legacy clone() calls, CLONE_PIDFD uses the parent_tid argument
+         * to return the pidfd. Hence, CLONE_PIDFD and CLONE_PARENT_SETTID are
+         * mutually exclusive. With clone3() CLONE_PIDFD has grown a separate
+         * field in struct clone_args and it still doesn't make sense to have
+         * them both point at the same memory location. Performing this check
+         * here has the advantage that we don't need to have a separate helper
+         * to check for legacy clone().
+         */
+        if ((clone_flags & CLONE_PIDFD) &&
+            (clone_flags & CLONE_PARENT_SETTID) &&
+            (args->pidfd == args->parent_tid))
+            return -EINVAL;
+
+        if (!valid_signal(args->exit_signal))
+            return -EINVAL;
+
+        /*
+         * Determine whether and which event to report to ptracer.  When
+         * called from kernel_thread or CLONE_UNTRACED is explicitly
+         * requested, no event is reported; otherwise, report if the event
+         * for the type of forking is enabled.
+         */
+        if (!(clone_flags & CLONE_UNTRACED)) {
+            if (clone_flags & CLONE_VFORK)
+                trace = PTRACE_EVENT_VFORK;
+            else if (args->exit_signal != SIGCHLD)
+                trace = PTRACE_EVENT_CLONE;
+            else
+                trace = PTRACE_EVENT_FORK;
+
+            if (likely(!ptrace_event_enabled(current, trace)))
+                trace = 0;
+        }
+
+        p = copy_process(NULL, trace, NUMA_NO_NODE, args);
+        add_latent_entropy();
+
+        if (IS_ERR(p))
+            return PTR_ERR(p);
+
+        /*
+         * Do this prior waking up the new thread - the thread pointer
+         * might get invalid after that point, if the thread exits quickly.
+         */
+        trace_sched_process_fork(current, p);
+
+        pid = get_task_pid(p, PIDTYPE_PID);
+        nr = pid_vnr(pid);
+
+        if (clone_flags & CLONE_PARENT_SETTID)
+            put_user(nr, args->parent_tid);
+
+        if (clone_flags & CLONE_VFORK) {
+            p->vfork_done = &vfork;
+            init_completion(&vfork);
+            get_task_struct(p);
+        }
+
+        if (IS_ENABLED(CONFIG_LRU_GEN_WALKS_MMU) && !(clone_flags & CLONE_VM)) {
+            /* lock the task to synchronize with memcg migration */
+            task_lock(p);
+            lru_gen_add_mm(p->mm);
+            task_unlock(p);
+        }
+
+        wake_up_new_task(p);
+
+        /* forking complete and child started to run, tell ptracer */
+        if (unlikely(trace))
+            ptrace_event_pid(trace, pid);
+
+        if (clone_flags & CLONE_VFORK) {
+            if (!wait_for_vfork_done(p, &vfork))
+                ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
+        }
+
+        put_pid(pid);
+        return nr;
+    }
+
+
 
