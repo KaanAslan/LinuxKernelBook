@@ -1,0 +1,1613 @@
+========================================================================================
+**Proseslerin ve Thread'lerin Yaratılması** :raw-html:`<br>` **fork ve clone İşlemleri**
+========================================================================================
+
+Bu bölümde Linux çekirdeğinde proseslerin ve thread'lerin yaratılması süreci üzerinde duracağız. Bölüm içerisinde önce
+proseslerin ve thread'lerin kullanıcı modunda nasıl yaratıldığını anımsatacağız. Sonra bu süreçlerin çekirdek tarafını
+ele alacağız.
+
+Kullanıcı Modundaki Proses ve Thread İşlemlerine İlişkin Anımsatmalar
+=====================================================================
+
+Bu başlık altında proses kullanımına ilişkin temel kavramları ve temel POSIX fonksiyonları hakkında anımsatıcı bilgiler 
+vereceğiz. Ayrıntılı bilgiler için **UNIX/Linux Sistem Programlama** kitabımıza başvurabilirsiniz:
+
+https://unixlinuxsysprogbook.readthedocs.io/
+
+fork Fonksiyonu
+---------------
+
+Bilindiği gibi UNIX türevi sistemlerde prosesler kullanıcı alanında ``fork`` isimli POSIX fonksiyonuyla yaratılmaktadır.
+``fork`` fonksiyonunun prototipi şöyledir:
+
+.. code-block:: c
+
+    #include <unistd.h>
+
+    pid_t fork(void);
+
+İngilizce *fork* sözcüğü Türkçe *çatal* anlamına gelmektedir. *Akışın çatallanması* gibi bir benzetmeye dayanılarak bu
+isim uydurulmuştur.
+
+``fork`` bir prosesin özdeş bir kopyasını oluşturmaktadır. ``fork`` fonksiyonunun çalışmasını şöyle bir analoji ile
+açıklayabiliriz. Diyelim ki bir klonlama makinesi var. Bu makine insandaki tüm atomları bire bir kopyalayarak yeni bir
+klon oluşturuyor olsun. Bu durumda klonlama makinesine bir kişi girdiğinde makineden iki kişi çıkmaktadır. Makineden
+çıkan iki kişinin tüm geçmiş yaşantıları, her şeyi aynı olacaktır. Makineden çıktığında her iki kişi de kendini gerçek
+kopya sanabilir. Çünkü klonlama sırasında tüm atomlar (bellek mekanizması nöral düzeyde işlev görmektedir; nöronlar da
+neticede atomlardan oluşmaktadır) kopyalanmıştır. Makineden çıkan iki kişinin her şeyi aynıdır. Ancak makineden
+çıktıktan sonra artık bunlar farklı olaylarla karşılaşacakları için bellek ve deneyim olarak farklılaşacaklardır. Burada
+her ne kadar makineden çıkan iki kişi de kendisinin gerçek kopya olduğunu sanıyorsa da klonlamayı yapan operatör kimin
+orijinal olduğunu, kimin onun klonu olduğunu bilmektedir.
+
+İşte ``fork`` fonksiyonunun çalışması yukarıdaki analojiye çok benzemektedir. ``fork`` fonksiyonuna giren akış orada
+yeni ve özdeş bir prosesin yaratılmasına yol açmaktadır. Yeni yaratılan prosesin bellek alanı ve proses kontrol bloğu
+(``task_struct`` nesnesi) büyük ölçüde üst prosesten kopyalanmaktadır. Yeni yaratılan prosesin akışı ``fork``
+içerisinden başlatılmaktadır. Böylece asıl proses ile yeni yaratılan prosesin her ikisi de ``fork`` fonksiyonundan
+çıkar. Asıl proses ile yeni yaratılan proses aynı bellek alanına (yani kabaca aynı *code*, *data*, *stack* ve *heap*
+alanlarına) sahiptir. ``fork`` çağrısını yapan asıl prosese *üst proses (parent process)*, ``fork`` ile yaratılan yeni
+prosese ise *alt proses (child process)* denilmektedir. Tabii üst proses de aslında ``fork`` çağrısı ile başka bir
+proses tarafından yaratılmıştır.
+
+Yani ``fork`` fonksiyonunda kabaca şunlar yapılmaktadır:
+
+| **1.** Alt proses için yeni bir proses kontrol bloğu (``task_struct``) yaratılır. ``fork`` işlemini yapan prosesin (üst
+    proses) proses kontrol bloğunun (``task_struct``) içeriği yeni yaratılan prosesin (alt proses) proses kontrol bloğuna
+    kopyalanır. Böylece üst proses ile yeni yaratılan alt proses aynı özelliklere sahip olmaktadır. Örneğin bu iki prosesin 
+    etkin ve gerçek kullanıcı ve grup ID'leri, çalışma dizinleri (*current working directories*), açmış oldukları dosyalara 
+    ilişkin bilgiler aynı olur.
+
+| **2.** Çekirdek alt proses için üst prosesin sanal bellek alanının özdeş kopyasını oluşturur. Böylece her iki proses de
+    içerik olarak aynı *kod* alanına, aynı *data* alanına, aynı *stack* alanına ve aynı *heap* alanına sahip olacaktır.
+    Ancak bunlar birbirlerinden ayrıdır.
+
+| **3.** Yeni yaratılan alt proses çalışmaya ``fork`` fonksiyonunun içinden başlar. Her iki akış da (yani ``fork`` uygulayan
+    prosesin akışı ve yeni yaratılan alt prosesin akışı da) ``fork`` içerisinden çıkar. Üst proses ``fork``
+    fonksiyonundan alt prosesin proses ID'si ile çıkarken alt proses ``0`` ile çıkmaktadır.
+
+Yukarıdaki işlemler ``fork`` fonksiyonunun içinde yapılmaktadır. ``fork`` fonksiyonundan hem bu fonksiyonu çağıran
+proses hem de yeni yaratılan proses çıkmaktadır. Ancak bunların bellek alanları ayrı olduğu için artık birinin yapacağı
+değişikliği diğeri görmeyecektir. ``fork`` fonksiyonu, bir klonlama yapmaktadır. Yeni bir prosesi, kendini çağıran
+prosesle aynı özelliklerle ve aynı bellek alanı ile yaratmaktadır. ``fork`` sırasında prosesin kontrol bloğu yeni
+yaratılan prosese kopyalandığı için üst proses ile alt proses aynı gerçek ve etkin kullanıcı ve grup ID'sine sahip olur.
+
+``fork`` işlemini yapan proses üst proses (parent process) durumundadır. Yeni yaratılan proses ise alt proses (*child
+process*) durumundadır. Tabii alt proses yeni bir proses ID'ye sahip olacaktır. Alt prosesin üst prosesi, ``fork``
+fonksiyonunu uygulayan proses olacaktır.
+
+``fork`` fonksiyonu başarısız olabilir. (Örneğin kaynak yetersizliği durumunda, kullanıcının proses yaratma limiti
+aşıldığı durumda ``fork`` başarısız olabilir.) ``fork`` başarısızlık durumunda ``-1`` değerine geri dönmektedir.
+
+Yukarıda da belirttiğimiz gibi yeni yaratılan prosesin (alt prosesin) akışı da ``fork`` fonksiyonunun içerisinden
+başlatılmaktadır. Bu durumda her iki proses de ``fork`` fonksiyonunun içerisinden çıkacaktır. İşte üst proses (yani
+``fork`` işlemini yapan proses) alt prosesin ID değeri ile, alt proses ise 0 değeri ile ``fork`` fonksiyonundan
+çıkar. Böylece programcı ``fork`` çıkışında üst proses ile alt prosese farklı işlemler yaptırabilmektedir. (Alt prosesin
+``fork`` içerisinden ``0`` ile çıkması alt prosesin proses ID'sinin ``0`` olduğu anlamına gelmemektedir. Alt prosesin
+proses ID'si alt proses içerisinden ``getpid`` POSIX fonksiyonuyla elde edilebilmektedir.)
+
+``fork`` kullanımına ilişkin tipik kalıp şöyledir:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+
+    if (pid != 0) {         /* parent process */
+        /* ... */
+    }
+    else {                  /* child process */
+        /* ... */
+    }
+
+Aşağıdaki örnekte ``fork`` fonksiyonu ile bir proses yaratılmış ve proses ID'ler üst ve alt proseslerde yazdırılmıştır.
+Bu örnekte üst proseste ``fork`` fonksiyonunun alt prosesin proses ID değeri ile geri döndüğüne dikkat ediniz. Denemenin
+yapıldığı makinede şöyle bir çıktı elde edilmiştir:
+
+.. code-block:: text
+
+    Parent PID: 110303
+    Parent's parent PID: 106380
+    fork return value: 110304
+    Common code...
+    Child PID: 110304
+    Child's parent PID: 110303
+    Common code...
+
+Görüldüğü gibi alt prosesin üst proses ID'si ile üst prosesin proses ID'si aynıdır. Programı kabuk üzerinden
+çalıştırdığımız için üst prosesin üst proses ID'si kabuk prosesinin (tipik olarak bash) proses ID'si olacaktır:
+
+.. code-block:: console
+
+    $ ps
+       PID TTY        TIME CMD
+    106380 pts/2    00:00:00 bash
+    110308 pts/2    00:00:00 ps
+
+.. code-block:: c
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <stdint.h>
+    #include <unistd.h>
+
+    void exit_sys(const char *msg);
+
+    int main(void)
+    {
+        pid_t pid;
+
+        if ((pid = fork()) == -1)
+            exit_sys("fork");
+
+        if (pid != 0) {         /* parent process */
+            printf("Parent PID: %jd\n", (intmax_t)getpid());
+            printf("Parent's parent PID: %jd\n", (intmax_t)getppid());
+            printf("fork return value: %jd\n", (intmax_t)pid);
+        }
+        else {                  /* child process */
+            printf("Child PID: %jd\n", (intmax_t)getpid());
+            printf("Child's parent PID: %jd\n", (intmax_t)getppid());
+        }
+
+        printf("Common code...\n");
+
+        sleep(1);
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+``fork`` işleminde en fazla kafa karıştıran noktalardan biri ``fork`` fonksiyonundan iki akışın çıkması durumudur.
+Burada genellikle yeni öğrenenlerin gözden kaçırdığı birkaç nokta vardır:
+
+| **1.** ``fork`` sırasında ``fork`` işlemini yapan prosesin (yani üst prosesin) tüm bellek alanının (onun kod, data, stack ve
+   heap alanlarının) özdeş bir kopyası oluşturulmaktadır. Yani ``fork`` işlemini yapan prosesin kod, data, stack ve heap
+   alanlarının hepsi alt proseste de bulunmaktadır. Örneğin:
+
+   .. code-block:: c
+
+       if ((pid = fork()) == -1)
+           exit_sys("fork");
+       if (pid != 0) {
+           /* ... */
+       }
+       else {
+           /* ... */
+       }
+
+   Programcının yazdığı bu kodun ``fork`` sonrasındaki kısmı hem üst proses hem de alt proses tarafından
+   çalıştırılmaktadır. Yani bu kod hem üst proseste hem de alt proseste bulunacaktır. Bizim buradaki temel amacımız
+   ``fork`` çıkışında *kodu aynı olan iki farklı prosese* farklı şeyleri yaptırmaktır. İşte bunu ``fork`` fonksiyonunun
+   geri dönüş değerini kontrol ederek sağlayabilmekteyiz.
+
+| **2.** Yeni öğrenen kişilere iki prosesin de ``fork`` fonksiyonundan çıkması tuhaf gelebilmektedir. Aslında burada bir
+   tuhaflık yoktur. Şöyle ki: Prosesin yaratılması ve bellek alanlarının kopyalanması zaten ``fork`` içerisinde
+   yapılmaktadır. ``fork`` fonksiyonunu çağıran proses (üst proses) ``fork`` fonksiyonundan çıkacaktır. Kopyası
+   çıkartılan alt prosesin çalışması da ``fork`` içerisinden başlatılmaktadır. Bu durumda alt proses de ``fork``
+   fonksiyonundan çıkacaktır. Çatallanmanın ``fork`` içerisinde yapıldığına dikkat ediniz.
+
+Tabii ``fork`` fonksiyonundan çıkınca artık üst proses ile alt prosesin yaşamları farklı olabilmektedir. Örneğin üst
+proses bir global değişkenin değerini değiştirse alt proses bunu değişmiş olarak görmez. Çünkü o global değişkenin üst
+proseste ve alt proseste artık farklı kopyaları vardır. Üst proses kendi global değişkenini değiştirmektedir. Yani
+``fork`` işleminden çıkıldığında üst ve alt prosesin her şeyi aynı olsa da artık bunlar kendi yollarına gideceklerdir.
+(Klon makinesinden çıkar çıkmaz iki kişinin her şeyi aynıdır. Ancak bundan sonra bu kişiler bağımsız kişiler oldukları
+için başlarına farklı olaylar gelecektir. Birisinin maruz kaldığı bir duruma diğeri maruz kalmayacaktır.)
+
+Aşağıdaki örnekte ``fork`` işlemi sonrasında üst proses ``g_x`` global değişkenine yeni bir değer atamıştır. Sonra alt
+proseste bu global değişkenin değeri yazdırılmıştır. Tabii alt proses üst prosesin yaptığı bu değişikliği görmeyecektir.
+Çünkü aslında iki prosesin de bellek alanları tamamen ``fork`` içerisinde klonlama sırasında ayrıştırılmıştır.
+
+.. code-block:: c
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <unistd.h>
+
+    void exit_sys(const char *msg);
+
+    int g_x = 10;
+
+    int main(void)
+    {
+        pid_t pid;
+
+        if ((pid = fork()) == -1)
+            exit_sys("fork");
+
+        if (pid != 0) {         /* parent process */
+            g_x = 100;
+        }
+        else {                  /* child process */
+            sleep(1);
+            printf("%d\n", g_x);    /* 10 */
+        }
+
+        printf("Common code...\n");
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+``fork`` işleminde yeni proses yaratıldığında hangi proses akışının ``fork`` fonksiyonundan önce çıkacağının bir
+garantisi yoktur. Bu durum işletim sisteminin çizelgeleme algoritmalarına bağlı olarak değişebilmektedir.
+
+Aşağıdaki örnekte ``Common code`` yazısı 8 kez ekranda görünecektir:
+
+.. code-block:: c
+
+    fork();
+    fork();
+    fork();
+    sleep(1);
+
+    printf("Common code...\n");
+
+Çünkü ilk ``fork`` işleminden sonra ikinci ``fork`` işlemini 2 proses yapacaktır. Böylece ikinci ``fork`` işleminden
+sonra aynı koda sahip 4 proses oluşacaktır. Sonra bu 4 proses de üçüncü ``fork`` işlemini yapacaktır. O halde üçüncü
+``fork`` işleminden toplam 8 proses çıkacaktır. Buradaki ``sleep`` fonksiyonunu neden çağırdığımıza takılmayınız. Kod
+karmaşık olmasın diye ``fork`` çağrılarının geri dönüş değerlerini kontrol etmedik. Ancak uygulamada kontrol
+etmelisiniz. Programı çalıştırdığımızda şöyle bir çıktı elde edeceğiz:
+
+.. code-block:: text
+
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+    Common code...
+
+fork/exec Kalıbı
+~~~~~~~~~~~~~~~~
+
+Tek başına ``fork`` işlemi eskiden thread'ler yokken bir işi birden fazla akışa yaptırmak için kullanılabiliyordu. Ancak
+artık tek başına ``fork`` uygulamanın bir anlamı kalmamıştır. Bu nedenle ``fork`` işlemini ``exec`` işlemleri
+izlemektedir. ``exec`` fonksiyonları çalışmakta olan programın bellek alanını ortadan kaldırıp yeni bir program
+dosyasını yükleyerek prosesin çalışmasına başka bir programla devam etmesini sağlamaktadır. POSIX standartlarında
+parametrik yapıları farklı olan 7 ``exec`` fonksiyonu bulunmaktadır:
+
+.. code-block:: c
+
+    execl
+    execle
+    execlp
+    execv
+    execve
+    execvp
+    fexecve
+
+Ayrıca POSIX standartlarında tanımlı olmasa da GNU C kütüphanesinde ``execvpe`` isimli bir ``exec`` fonksiyonu da
+bulunmaktadır. (Bu fonksiyon *glibc* kütüphanesinde olduğu için bu kütüphanenin kullanıldığı BSD gibi diğer UNIX türevi
+sistemlerde de bulunmaktadır. Ayrıca Linux sistemlerine özgü bir biçimde ``sys_execveat`` isimli bir sistem fonksiyonu
+da bulunmaktadır. glibc kütüphanesinde bu fonksiyon ``execveat`` ismiyle kullanılabilmektedir.) Biz genel olarak bu
+fonksiyonlara *exec fonksiyonları* diyeceğiz. Biz ``exec`` sistem fonksiyonlarının çekirdek gerçekleştirimini ayrı bir
+bölümde ayrıntılarıyla ele alacağız. Burada yalnızca bir anımsatma yapmak istiyoruz.
+
+``exec`` çağrısı başarılı olduğunda artık mevcut programın bellek alanı tamamen ortadan kaldırılmıştır. Onun yerine
+başka bir program dosyası yüklenip o program çalıştırılmaktadır. Dolayısıyla başarı durumunda ``exec`` fonksiyonları
+geri dönmemektedir.
+
+Görüldüğü gibi tek başına ``fork`` işlemi bir prosesin özdeş kopyasını oluşturmaktadır, tek başına ``exec`` işlemi de
+mevcut programın ortadan kaldırılıp başka bir programın çalışmasına yol açmaktadır. O halde hem kendi programımız devam
+etsin hem de başka bir program çalışsın istiyorsak ``fork`` ve ``exec`` çağrılarını birlikte kullanmalıyız. Buna
+``fork``/``exec`` kalıbı denilmektedir. ``fork``/``exec`` kalıbı şöyle uygulanmaktadır:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0) {
+        if (exec(....) == -1)
+            exit_sys("exec");
+    }
+    /* buraya yalnızca üst proses ulaşır */
+
+Burada ``fork`` ile alt proses yaratılmış ve alt proseste ``exec`` uygulanmıştır. Yukarıdaki kalıp ``&&`` operatörünün
+kısa devre özelliği ile aşağıdaki hâle de dönüştürülebilir:
+
+.. code-block:: c
+
+    pid_t pid;
+    /* ... */
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0 && exec(....) == -1)
+        exit_sys("exec");
+    /* buraya yalnızca üst proses ulaşır */
+
+Bazı programcılar ``exec`` fonksiyonunu şöyle ele almaktadır:
+
+.. code-block:: c
+
+    if ((pid = fork()) == -1)
+        exit_sys("fork");
+    if (pid == 0) {
+        exec(....);
+        exit_sys("exec");       /* akışın buraya gelebilmesi için exec işleminin başarısız olması gerekir */
+    }
+
+Burada ``exec`` başarılıysa zaten kod ortadan kalkacaktır, ``exec`` başarısız olduğunda akış aşağıya geçecektir.
+
+Örneğin kabukta bir programı çalıştırırken kabuk programı önce ``fork`` yapar, alt proseste bizim belirttiğimiz programı
+``exec`` ile çalıştırır. UNIX türevi sistemlerde mevcut programı devam ettirerek başka bir programı çalıştırmanın başka
+bir yolu yoktur.
+
+``fork``/``exec`` kalıbında önce ``fork`` yapıp alt proseste ``exec`` uygulamanın ilk bakışta şöyle bir sorunu olduğu
+düşünülmektedir: ``fork`` işlemi sırasında üst prosesin özdeş bir kopyası çıkartılırken prosesin sanal bellek alanının
+da kopyası çıkartılmaktadır. Ancak hemen ``exec`` işlemi ile bu kopya ortadan kaldırılıp başka bir program dosyasına
+ilişkin bellek alanı oluşturulmaktadır. Burada ``fork`` işleminde gereksiz bir kopyalamanın yapıldığı sonucu
+çıkmaktadır. Gerçekten de eski UNIX türevi sistemlerde önce ``fork`` ile alt prosesin bellek alanının kopyasının
+çıkartılıp sonra ``exec`` ile bunun atılması bir etkinlik sorunu oluşturabiliyordu. Bu nedenle UNIX türevi sistemlere
+``vfork`` isminde bir fonksiyon da eklenmişti. ``vfork`` fonksiyonunun prototipi ``fork`` ile aynıdır:
+
+.. code-block:: c
+
+    #include <unistd.h>
+
+    pid_t vfork(void);
+
+``vfork`` üst prosesin bellek alanını kopyalamayan ``fork`` gibi işlem görmekteydi. Bu fonksiyon minimal ölçüde yalnızca
+birkaç sayfa kopyalıyordu. Bu nedenle ``vfork`` ile alt proses yaratıldıktan sonra ``exec`` yapmak ya da ``_exit``
+fonksiyonu ile prosesi sonlandırmak gerekiyordu.
+
+Ancak sayfalama ve sanal bellek mekanizmasına sahip işlemcilerin kullanıldığı modern UNIX türevi sistemlerde ``vfork``
+fonksiyonuna gereksinim ortadan kalkmıştır. Çünkü izleyen paragraflarda da göreceğimiz gibi zaten ``fork`` sırasında bu
+bakımdan önemli bir maliyet söz konusu olmamaktadır. ``vfork`` fonksiyonu POSIX 2008 ile POSIX standartlarından
+çıkartılmıştır.
+
+Burada önemli bir noktayı vurgulamak istiyoruz: ``fork`` işlemi sırasında asıl zaman kaybı sayfa tablolarının
+kopyalanması sırasında oluşmaktadır. Üst prosesin *VMA* nesnelerinin alt prosese kopyalanması önemli bir zaman kaybı
+oluşturmamaktadır.
+
+wait Fonksiyonları
+------------------
+
+UNIX türevi sistemlerde bir alt proses ``fork`` fonksiyonuyla yaratıldıktan sonra o alt proses sonlanana kadar blokede
+beklemek için ve alt prosesin çıkış kodunu (exit code) alabilmek için ``wait`` fonksiyonları denilen POSIX fonksiyonları
+kullanılmaktadır. POSIX standartlarında iki ``wait`` fonksiyonu vardır:
+
+.. code-block:: c
+
+    #include <sys/wait.h>
+
+    pid_t wait(int *wstatus);
+    pid_t waitpid(pid_t pid, int *wstatus, int options);
+
+Ancak Linux sistemlerinde alt prosesin kullandığı kaynaklar hakkında da bilgiler veren ``wait3`` ve ``wait4`` isimli
+fonksiyonlar da bulunmaktadır:
+
+.. code-block:: c
+
+    #include <sys/wait.h>
+
+    pid_t wait3(int *status, int options, struct rusage *rusage);
+    pid_t wait4(pid_t pid, int *status, int options, struct rusage *rusage);
+
+Kullanıcı modunda ``fork`` ile bir alt proses yaratıldığında onun ``wait`` fonksiyonlarıyla beklenmesi önerilmektedir.
+Biz bu ``wait`` fonksiyonlarının ayrıntılarına burada girmeyeceğiz. Bunları zaten *Unix/Linux Sistem Programlama*
+kitabımızda ele almıştık. Aşağıda bir alt proses yaratıp onun ``wait`` fonksiyonlarıyla beklenmesine bir örnek veriyoruz:
+
+.. code-block:: c
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <unistd.h>
+    #include <sys/wait.h>
+
+    void exit_sys(const char *msg);
+
+    int main(void)
+    {
+        pid_t pid;
+        int status;
+        int ecode;
+
+        if ((pid = fork()) == -1)
+            exit_sys("fork");
+
+        if (pid == 0) {         /* child process */
+            for (int i = 0; i < 10; ++i) {
+                printf("child running: %d\n", i);
+                sleep(1);
+            }
+            exit(100);
+        }
+
+        if (waitpid(pid, &status, 0) == -1)
+            exit_sys("waitpid");
+
+        if (WIFEXITED(status)) {
+            ecode = WEXITSTATUS(status);
+            printf("child exit code: %d\n", ecode);
+        }
+        printf("parent continues...\n");
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Alt Proseslerin Çıkış Kodları ve Hortlak Proses Kavramı
+-------------------------------------------------------
+
+UNIX türevi sistemlerde anımsanacağı gibi ismine *hortlak (zombie)* proses denilen önemli bir kavram vardır. Bir alt
+proses ``fork`` fonksiyonu ile yaratıldığında üst proses onun çıkış kodunu ``wait`` fonksiyonlarıyla almamışsa çekirdek
+*her an üst proses benden alt prosesin çıkış kodunu isteyebilir* diye prosesin kontrol bloğunu (Linux'ta prosesin ana
+thread'ine ilişkin ``task_struct`` nesnesini) ve dolayısıyla PID değerini serbest bırakmamaktadır. Prosesin çıkış kodu
+izleyen bölümlerde de göreceğimiz gibi Linux sistemlerinde ``task_struct`` nesnesinden hareketle erişilen
+``signal_struct`` nesnesinde saklanmaktadır. İşte alt proses yaratılıp üst proses ``wait`` fonksiyonlarıyla alt prosesin
+çıkış kodunu almazsa "kendisi bitmiş ama kontrol bloğu serbest bırakılmamış" bir proses durumu oluşmaktadır. Buna
+*hortlak (zombie)* proses denilmektedir. Bir program binlerce ``fork`` işlemi yapıyorsa ama onları ``wait``
+fonksiyonlarıyla beklemiyorsa sistemde çok sayıda hortlak proses oluşur, sistem kaynakları da (en azından PID değerleri
+de) tükenme noktasına gelebilir. Bu nedenle ``wait`` fonksiyonlarının uygulanması kritik önemdedir. Ancak ``wait``
+fonksiyonları üst prosesi de beklettiği için bazı uygulamalarda bu durum da arzu edilmeyebilir. Bu tür durumlarda
+*hortlak* oluşumunun otomatik olarak engellenmesi gerekir. Bunun UNIX türevi sistemlerde tipik olarak iki yolu vardır:
+
+| **1.** Alt proses sonlandığında üst prosese gönderdiği ``SIGCHLD`` sinyali yoluyla.
+
+| **2.** Baştan çekirdeğe "ben proses yaratıyorum ama bunun çıkış kodunu almayacağım" demek suretiyle. Bu durumda çekirdek alt
+   proses sonlandığında onun proses kontrol bloğu dahil olmak üzere bütün kaynaklarını boşaltmaktadır.
+
+Peki üst proses alt prosesten önce sonlanırsa ne olur? İşte üst prosesi sonlanmış olan alt proseslere *öksüz (orphan)
+prosesler* denilmektedir. Bir proses öksüz hâle gelince çekirdek prosesin üst prosesi olarak ``1`` numaralı PID'ye sahip
+olan ``init`` prosesini atamaktadır. ``init`` prosesi de alt proses sonlandığında onun kaynaklarını boşaltmaktadır. Yani üst
+proses önce sonlanırsa hortlaklık durumu oluşmamaktadır. Hortlaklık durumu "üst proses ve alt proses devam ederken, alt 
+proses sonlandığı hâlde üst prosesin ``wait`` uygulamaması durumunda" oluşmaktadır. Alt prosesin sonlandığını ve üst 
+prosesin de ``wait`` uygulamadan sonlandığını varsayalım. Bu durumda da hortlaklık durumu ``init`` prosesi tarafından ortadan 
+kaldırılmaktadır.
+
+pthread_create Fonksiyonu
+-------------------------
+
+Thread'ler kullanıcı modunda *pthread* denilen POSIX kütüphanesi yoluyla yaratılmaktadır. *pthread* kütüphanesindeki tüm
+thread fonksiyonlarının başı ``pthread_`` ile başlatılmaktadır. *pthread* kütüphanesinde thread'ler ``pthread_create``
+isimli POSIX fonksiyonuyla yaratılmaktadır:
+
+.. code-block:: c
+
+    #include <pthread.h>
+
+    int pthread_create(pthread_t *thread, const pthread_attr_t *attr, void *(*start_routine) (void *), void *arg);
+
+Fonksiyonun birinci parametresi yaratılacak thread'i temsil eden thread ID değerinin yerleştirileceği ``pthread_t``
+türünden nesnenin adresini almaktadır. Thread ID değerleri sistem genelinde değil proses genelinde *tek (unique)* değer
+belirtmektedir. ``pthread_t`` türü ``<pthread.h>`` ve ``<sys/types.h>`` dosyaları içerisinde herhangi bir tür olarak
+(yapı türleri de dahil olmak üzere) ``typedef`` edilmiş olmak zorundadır.
+
+Fonksiyonun ikinci parametresi thread yaratım özelliklerini belirtmektedir. Bu parametreye ``NULL`` adres geçilebilir.
+Bu durumda thread varsayılan özelliklerle yaratılmaktadır. Fonksiyonun üçüncü parametresi thread akışının başlatılacağı
+fonksiyonun adresini almaktadır. Thread fonksiyonlarının geri dönüş değerleri ve parametreleri ``void *`` türünden olmak
+zorundadır. Son parametre ise thread fonksiyonuna geçirilecek argümanı belirtmektedir. Eğer thread fonksiyonuna bir
+argüman geçirilmeyecekse bu parametreye ``NULL`` adres geçirilebilir.
+
+POSIX'in pthread kütüphanesindeki fonksiyonların hiçbiri ``errno`` değişkenini set etmemektedir. Bu fonksiyonlar genel
+olarak başarı durumunda ``0`` değerine, başarısızlık durumunda ``errno`` değerinin kendisine geri dönmektedir.
+
+Tipik bir thread yaratımı şöyle yapılabilir:
+
+.. code-block:: c
+
+    pthread_t tid;
+    int result;
+    /* ... */
+
+    if ((result = pthread_create(&tid, NULL, thread_proc, NULL)) != 0) {
+        printf("pthread_create: %s\n", strerror(result));
+        exit(EXIT_FAILURE);
+    }
+
+Hortlaklık durumu kavramsal olarak thread'ler için de söz konusudur. Thread'leri beklemek için ``pthread_join``
+fonksiyonu kullanılmaktadır:
+
+.. code-block:: c
+
+    #include <pthread.h>
+
+    int pthread_join(pthread_t thread, void **retval);
+
+Fonksiyonun birinci parametresi beklenecek thread'in ID değerini, ikinci parametresi thread fonksiyonunun geri
+döndürdüğü adresin yerleştirileceği göstericinin adresini almaktadır. Bu ikinci parametreye ``NULL`` adres geçilebilir.
+Bu durumda fonksiyon thread'in çıkış kodunu vermez. Fonksiyon başarı durumunda 0 değerine, başarısızlık durumunda
+``errno`` değerine geri dönmektedir. Örneğin:
+
+.. code-block:: c
+
+    pthread_t tid;
+    int result;
+    /* ... */
+
+    if ((result = pthread_create(&tid, NULL, thread_proc, NULL)) != 0) {
+        printf("pthread_create: %s\n", strerror(result));
+        exit(EXIT_FAILURE);
+    }
+
+    /* ... */
+
+    if ((result = pthread_join(tid, NULL)) != 0) {
+        printf("pthread_join: %s\n", strerror(result));
+        exit(EXIT_FAILURE);
+    }
+
+Linux sistemlerinde thread sonlandığında ``pthread_join`` uygulanmamış olsa bile thread'e ilişkin ``task_struct``
+nesnesi serbest bırakılmaktadır. Bu konunun ayrıntılarını **Proseslerin ve Thread'lerin Sonlandırılması** bölümünde ele
+alacağız.
+
+Proses ve Thread Yaratan Sistem Fonksiyonları
+=============================================
+
+Linux sistemlerinde yeni bir proses yaratmak için çekirdekte ``sys_fork`` isimli sistem fonksiyonu bulunmaktadır. Ancak
+Linux sistemlerinde aslında proses ve thread yaratımı için kullanılan asıl taban sistem fonksiyonu ``sys_clone`` (ve
+daha gelişmiş biçimi olan ``sys_clone3``) sistem fonksiyonudur. ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları
+zaten ``sys_fork`` fonksiyonunun tüm işlevselliğini de sağlamaktadır. (Eskiden Linux'un IA64 port'larında ``sys_clone2``
+fonksiyonu vardı. Bu nedenle daha sonra tasarlanmış olan clone sistem fonksiyonuna ``sys_clone3`` ismi verilmiştir.
+Artık ``sys_clone2`` hiçbir port'ta bulunmamaktadır.) *glibc* kütüphanesinde ``sys_clone`` fonksiyonunu çağıran
+``clone`` isimli bir kütüphane fonksiyonu da bulunmaktadır. Tabii ``clone`` fonksiyonu POSIX standartlarında yoktur.
+
+Çekirdekte aslında ``sys_fork``, ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları ortak bir biçimde ``kernel_clone``
+fonksiyonunu çağırmaktadır. Güncel çekirdeklerde ``sys_fork`` fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle
+tanımlanmıştır:
+
+.. code-block:: c
+
+    #ifdef __ARCH_WANT_SYS_FORK
+    SYSCALL_DEFINE0(fork)
+    {
+    #ifdef CONFIG_MMU
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    #else
+        /* can not support in nommu mode */
+        return -EINVAL;
+    #endif
+    }
+    #endif
+
+Buradaki ``CONFIG_MMU`` makrosu kontrolü çıkartılırsa fonksiyon şu görünümde olacaktır:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE0(fork)
+    {
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Görüldüğü gibi ``kernel_clone`` fonksiyonu ``kernel_clone_args`` isimli bir yapı nesnesinin adresini parametre olarak
+almaktadır. ``kernel_clone`` fonksiyonunu çağıran fonksiyonlar ``kernel_clone_args`` türünden yapı nesnesini oluşturup
+fonksiyona aktarmaktadır. ``kernel_clone`` fonksiyonu çekirdek modülleri ve aygıt sürücüler için export edilmemiştir. 
+
+``sys_clone`` fonksiyonu güncel çekirdeklerde yine ``kernel/fork.c`` dosyası içerisinde eskiye doğru uyuma ilişkin
+makrolarla farklı parametrik yapılara ilişkin ayrı ayrı tanımlanmıştır. Mevcut çekirdeklerdeki tanımı şöyledir:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+                    int __user *, parent_tidptr,
+                    int __user *, child_tidptr,
+                    unsigned long, tls)
+    {
+        struct kernel_clone_args args = {
+            .flags = (lower_32_bits(clone_flags) & ~CSIGNAL),
+            .pidfd = parent_tidptr,
+            .child_tid = child_tidptr,
+            .parent_tid = parent_tidptr,
+            .exit_signal = (lower_32_bits(clone_flags) & CSIGNAL),
+            .stack = newsp,
+            .tls = tls,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Görüldüğü gibi aslında ``sys_clone`` aldığı parametreleri ``kernel_clone_args`` nesnesine yerleştirip ``kernel_clone``
+fonksiyonunu çağırmaktadır.
+
+``sys_clone3`` sistem fonksiyonu ``sys_clone`` sistem fonksiyonunun daha fazla olanak sunan bir biçimidir. Bu sistem
+fonksiyonu çekirdeğe 5.3 versiyonuyla eklenmiştir. Bu fonksiyon güncel çekirdeklerde ``kernel/fork.c`` dosyası
+içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE2(clone3, struct clone_args __user *, uargs, size_t, size)
+    {
+        int err;
+
+        struct kernel_clone_args kargs;
+        pid_t set_tid[MAX_PID_NS_LEVEL];
+
+    #ifdef __ARCH_BROKEN_SYS_CLONE3
+    #warning clone3() entry point is missing, please fix
+        return -ENOSYS;
+    #endif
+
+        kargs.set_tid = set_tid;
+
+        err = copy_clone_args_from_user(&kargs, uargs, size);
+        if (err)
+            return err;
+
+        if (!clone3_args_valid(&kargs))
+            return -EINVAL;
+
+        return kernel_clone(&kargs);
+    }
+
+Bu fonksiyon da görüldüğü gibi ``kernel_clone`` fonksiyonunu çağırmaktadır. Ancak parametre olarak ``kernel_clone``
+fonksiyonunun kullandığı ``kernel_clone_args`` yapısı türünden bir gösterici parametresine sahiptir. ``sys_clone``
+sistem fonksiyonu ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının tüm elemanlarını
+doldurmamaktadır. Ancak ``sys_clone3`` sistem fonksiyonu bu olanağı vermektedir. ``sys_clone3`` sistem fonksiyonu
+*glibc* kütüphanesi tarafından sarmalanmamıştır. Ancak ``syscall`` isimli *glibc* fonksiyonu yoluyla kullanıcı modundan
+çağrılabilmektedir. ``kernel_clone_args`` yapısı ``include/linux/sched/task.h`` dosyası içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    struct kernel_clone_args {
+        u64 flags;
+        int __user *pidfd;
+        int __user *child_tid;
+        int __user *parent_tid;
+        const char *name;
+        int exit_signal;
+        u32 kthread:1;
+        u32 io_thread:1;
+        u32 user_worker:1;
+        u32 no_files:1;
+        unsigned long stack;
+        unsigned long stack_size;
+        unsigned long tls;
+        pid_t *set_tid;
+        /* Number of elements in *set_tid */
+        size_t set_tid_size;
+        int cgroup;
+        int idle;
+        int (*fn)(void *);
+        void *fn_arg;
+        struct cgroup *cgrp;
+        struct css_set *cset;
+        unsigned int kill_seq;
+    };
+
+Peki ``sys_fork`` ile ``sys_clone`` ve ``sys_clone3`` arasında ne fark vardır? İşte yukarıda da belirttiğimiz gibi
+aslında ``sys_clone`` ve ``sys_clone3`` hem proses hem thread yaratımında kullanılan esnek yapıda genel bir
+fonksiyondur. ``sys_fork`` bunların özel bir kullanımı gibidir. Eskiden *glibc* kütüphanesi ``fork`` fonksiyonunda
+``sys_fork`` sistem fonksiyonunu çağırırdı. Ancak belli bir süreden sonra doğrudan ``sys_clone`` fonksiyonunu çağırır
+hâle getirildi.
+
+Ayrıca çekirdekte ``kernel/fork.c`` dosyası içerisinde ``user_mode_thread`` isimli bir fonksiyon da bulunmaktadır. Bu
+fonksiyon da yine ``kernel_clone`` fonksiyonunu çağırmaktadır:
+
+.. code-block:: c
+
+    pid_t user_mode_thread(int (*fn)(void *), void *arg, unsigned long flags)
+    {
+        struct kernel_clone_args args = {
+            .flags = ((flags | CLONE_VM | CLONE_UNTRACED) & ~CSIGNAL),
+            .exit_signal = (flags & CSIGNAL),
+            .fn = fn,
+            .fn_arg = arg,
+        };
+
+        return kernel_clone(&args);
+    }
+
+``user_mode_thread`` fonksiyonu tipik olarak çekirdek içerisinde kullanıcı modundaki proses için thread yaratmaktadır.
+Görüldüğü gibi bu fonksiyonların hepsi aslında en genel fonksiyon olan ``kernel_clone`` fonksiyonunu çağırmaktadır.
+``user_mode_thread`` fonksiyonu çekirdek modülleri ve aygıt sürücüler için export edilmemiştir. Çekirdek modülleri ve
+aygıt sürücüler içerisinde kullanıcı modu proseslerine ilişkin thread'lerin yaratılması mevcut Linux çekirdeklerinde
+mümkün değildir.
+
+Çekirdek thread'i yaratmak için çekirdek modülleri ve aygıt sürücüler tarafından kullanılan ``kernel_thread`` isimli
+bir çekirdek fonksiyonu da bulunmaktadır. Bu fonksiyon thread'i bir proses bağlamında değil, çekirdeğin bir thread'i
+gibi yaratmaktadır. Güncel çekirdeklerde ``kernel/fork.c`` dosyasında şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    pid_t kernel_thread(int (*fn)(void *), void *arg, const char *name, unsigned long flags)
+    {
+        struct kernel_clone_args args = {
+            .flags = ((flags | CLONE_VM | CLONE_UNTRACED) & ~CSIGNAL),
+            .exit_signal = (flags & CSIGNAL),
+            .fn = fn,
+            .fn_arg = arg,
+            .name = name,
+            .kthread = 1,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Yukarıda da belirttiğimiz gibi ``kernel_clone`` ve ``user_mode_thread`` fonksiyonları çekirdek modülleri ve aygıt
+sürücüleri için export edilmemiştir ancak ``kernel_thread`` fonksiyonu export edilmiştir.
+
+Proses ve thread yaratma işlemlerini Linux çekirdeği ana hatlarıyla kabaca üç aşamada yapmaktadır:
+
+| **1.** Çekirdek alt proses ya da thread için yeni bir ``task_struct`` nesnesi tahsis eder.
+| **2.** Üst prosesin (thread söz konusu olduğunda onu yaratan thread'in) ``task_struct`` nesnesinin içeriğini yeni yaratılan
+   ``task_struct`` nesnesine kopyalar.
+| **3.** Yeni yaratılan ve kopyalanmış olan ``task_struct`` nesnesinde çeşitli düzeltmeler yapar.
+
+Çekirdeğin öğrenci ödevi gibi olan 0.01 versiyonunda ``kernel/system_call.s`` dosyası içerisindeki ``fork`` sistem
+fonksiyonu ``copy_process`` isimli fonksiyonu çağırmaktadır:
+
+.. code-block:: asm
+   :force:
+
+   _sys_fork:
+       call _find_empty_process
+       testl %eax,%eax
+       js 1f
+       push %gs
+       pushl %esi
+       pushl %edi
+       pushl %ebp
+       pushl %eax
+       call _copy_process
+       addl $20,%esp
+   1:  ret
+
+``copy_process`` fonksiyonu da ``kernel/fork.c`` içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    int copy_process(int nr,long ebp,long edi,long esi,long gs,long none,
+                     long ebx,long ecx,long edx,
+                     long fs,long es,long ds,
+                     long eip,long cs,long eflags,long esp,long ss)
+    {
+        struct task_struct *p;
+        int i;
+        struct file *f;
+
+        p = (struct task_struct *) get_free_page();
+        if (!p)
+            return -EAGAIN;
+        *p = *current;                      /* NOTE! this doesn't copy the supervisor stack */
+        p->state = TASK_RUNNING;
+        p->pid = last_pid;
+        p->father = current->pid;
+        p->counter = p->priority;
+        p->signal = 0;
+        p->alarm = 0;
+        p->leader = 0;                      /* process leadership doesn't inherit */
+        p->utime = p->stime = 0;
+        p->cutime = p->cstime = 0;
+        p->start_time = jiffies;
+        p->tss.back_link = 0;
+        p->tss.esp0 = PAGE_SIZE + (long) p;
+        p->tss.ss0 = 0x10;
+        p->tss.eip = eip;
+        p->tss.eflags = eflags;
+        p->tss.eax = 0;
+        p->tss.ecx = ecx;
+        p->tss.edx = edx;
+        p->tss.ebx = ebx;
+        p->tss.esp = esp;
+        p->tss.ebp = ebp;
+        p->tss.esi = esi;
+        p->tss.edi = edi;
+        p->tss.es = es & 0xffff;
+        p->tss.cs = cs & 0xffff;
+        p->tss.ss = ss & 0xffff;
+        p->tss.ds = ds & 0xffff;
+        p->tss.fs = fs & 0xffff;
+        p->tss.gs = gs & 0xffff;
+        p->tss.ldt = _LDT(nr);
+        p->tss.trace_bitmap = 0x80000000;
+        if (last_task_used_math == current)
+            __asm__("fnsave %0"::"m" (p->tss.i387));
+        if (copy_mem(nr,p)) {
+            free_page((long) p);
+            return -EAGAIN;
+        }
+        for (i = 0; i < NR_OPEN; i++)
+            if (f = p->filp[i])
+                f->f_count++;
+        if (current->pwd)
+            current->pwd->i_count++;
+        if (current->root)
+            current->root->i_count++;
+        set_tss_desc(gdt+(nr<<1)+FIRST_TSS_ENTRY,&(p->tss));
+        set_ldt_desc(gdt+(nr<<1)+FIRST_LDT_ENTRY,&(p->ldt));
+        task[nr] = p;                       /* do this last, just in case */
+        return last_pid;
+    }
+
+Kod kabaca incelendiğinde önce yeni bir ``task_struct`` nesnesinin yaratıldığı görülmektedir:
+
+.. code-block:: c
+
+    p = (struct task_struct *) get_free_page();
+    if (!p)
+        return -EAGAIN;
+
+Tabii o zamanlar dilimli tahsisat sistemi (slab allocator) olmadığı için ``task_struct`` nesnesi sayfa tahsisatı yoluyla
+tahsis edilmiştir. Kodda daha sonra ``fork`` işlemini yapan prosesin ``task_struct`` nesnesinin yeni yaratılan
+``task_struct`` nesnesine kopyalandığını görüyoruz:
+
+.. code-block:: c
+
+    *p = *current;    /* NOTE! this doesn't copy the supervisor stack */
+
+Bundan sonra yukarıda da belirttiğimiz gibi artık yeni yaratılan ``task_struct`` nesnesi üzerinde düzeltmeler
+yapılmıştır. Zaman içerisinde ayrıntılarda pek çok değişiklik yapılmıştır. Ancak hâlâ çekirdekte bu ana yöntem
+izlenmektedir. Biz burada güncel çekirdekleri dikkate alacağız.
+
+Güncel çekirdeklerde yukarıda da belirttiğimiz gibi taban sistem fonksiyonları ``sys_clone`` ve ``sys_clone3``
+fonksiyonlarıdır. Kullanıcı modundaki *glibc* kütüphanesinin ``clone`` fonksiyonu da doğrudan ``sys_clone`` sistem
+fonksiyonunu çağırmaktadır. Öte yandan yukarıda da gördüğünüz gibi ``sys_clone`` fonksiyonu da aslında ``kernel_clone``
+fonksiyonunun bir sarmalayıcısıdır. O halde güncel çekirdeklerdeki yaratım yapan asıl taban fonksiyon ``kernel_clone``
+fonksiyonudur.
+
+Güncel çekirdeklerde yukarıda da belirttiğimiz gibi taban sistem fonksiyonları ``sys_clone`` ve ``sys_clone3``
+fonksiyonlarıdır. Kullanıcı modundaki *glibc* kütüphanesinin ``clone`` fonksiyonu da doğrudan ``sys_clone`` sistem
+fonksiyonunu çağırmaktadır. Öte yandan yukarıda da gördüğünüz gibi ``sys_clone`` fonksiyonu da aslında ``kernel_clone``
+fonksiyonunun bir sarmalayıcısıdır. O halde güncel çekirdeklerdeki yaratım yapan asıl taban fonksiyon ``kernel_clone``
+fonksiyonudur.
+
+Üst prosesin (ya da thread'ler söz konusu olduğunda thread'i yaratan thread'in) ``task_struct`` yapısı yeni yaratılan
+``task_struct`` nesnesine kopyalandığında ``task_struct`` içerisindeki göstericilerin içerisindeki adresler kopyalanmış
+olur. Bu tür kopyalamalara *sığ kopyalama (shallow copy)* dendiğini anımsayınız. Örneğin anımsanacağı gibi prosesin
+sanal bellek alanına ilişkin bilgiler ``mm_struct`` nesnesi içerisinde tutulmaktadır ve ``task_struct`` içerisindeki
+``mm`` göstericisi bu nesneyi göstermektedir. Sığ kopyalama yapıldığında yeni ``task_struct`` nesnesinin ``mm`` elemanı
+da aynı nesneyi gösterir hâle gelmektedir:
+
+.. figure:: _static/task-struct-shallow-copy.png
+   :align: center
+   :width: 70%
+
+Eğer bu sığ kopyalama böyle bırakılırsa bu durumda üst proses ile alt proses aynı bellek alanını kullanır. Bu da thread
+anlamına gelmektedir. Çünkü thread'lerin proseslerden en önemli farklılığı (ama tek farklılığı değil) aynı bellek
+alanını kullanmasıdır (Ancak thread'lerin ayrı stack'leri olduğunu anımsayınız). Burada bir noktaya dikkatinizi çekmek
+istiyoruz. Sığ kopyalama yapılmak istense bile yine kopyalanmış nesneler üzerinde birtakım düzeltmelerin yapılması
+gerekebilmektedir. Örneğin pek çok nesnenin bir kullanım sayacı vardır. Kullanım sayacı o nesneyi kaç göstericinin
+gösterdiğini belirtmektedir. Sığ kopyalama yapıldıktan sonra nesnenin kullanım sayacının da artırılması gerekmektedir.
+
+İşte ``sys_clone`` fonksiyonunda ve onun çağırdığı ``kernel_clone`` fonksiyonunda hangi ``task_struct`` elemanlarının
+sığ kopyalanacağı hangilerinin derin kopyalanacağı fonksiyonun ``flags`` parametresiyle belirtilmektedir.
+
+``kernel_clone`` fonksiyonunun gerçekleştirimini anlayabilmek için önce onun sarmalayıcısı olan ``sys_clone`` sistem
+fonksiyonunun işlevselliğini ele alalım. Yukarıda da belirttiğimiz gibi aslında ``sys_clone`` fonksiyonu da *glibc*
+kütüphanesinde ``clone`` fonksiyonu tarafından sarmalanmıştır:
+
+.. figure:: _static/clone-call-chain.png
+   :align: center
+   :width: 75%
+
+``clone`` fonksiyonunun prototipi şöyledir:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+    #include <sched.h>
+
+    int clone(int (*fn)(void *), void *child_stack, int flags, void *arg, ...
+              /* pid_t *ptid, struct user_desc *tls, pid_t *ctid */ );
+
+Prototipin sonundaki ``...`` (ellipsis) atomuna dikkat ediniz. Fonksiyon değişken sayıda argüman alabilmektedir.
+Açıklama satırında belirtilen ``ptid``, ``tls`` ve ``ctid`` parametreleri ``flags`` parametresinde ilgili bayraklar
+girilmişse fonksiyon tarafından kullanılmaktadır.
+
+Fonksiyonun parametrelerine ilişkin kısa açıklamaları aşağıdaki tabloda veriyoruz:
+
+.. figure:: _static/clone-parametreleri-table.png
+   :align: center
+   :width: 55%
+
+Fonksiyonun birinci parametresi yeni yaratılacak alt proses ya da thread akışının başlatılacağı fonksiyonu
+belirtmektedir. Aslında ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının da ``fn`` isimli bir
+elemanı vardır. Ancak bu ``fn`` elemanı ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları tarafından
+doldurulmamaktadır. Bu elemanın ``NULL`` olarak bırakılması
+*yeni yaratılan akışın kernel_clone fonksiyonunun bitişinden başlatılacağı yani akışın kullanıcı modundan devam edeceği*
+anlamına gelmektedir. Yukarıda da belirttiğimiz gibi ``sys_clone`` ve ``sys_clone3`` (dolayısıyla *glibc* ``clone``
+fonksiyonu) bu ``fn`` elemanını doldurmayıp ``NULL`` olarak bırakmaktadır. *glibc* kütüphanesinin ``clone`` fonksiyonuna
+adresi geçirilen fonksiyon ise akış sistem fonksiyonundan dönünce ``clone`` fonksiyonunun kendisi tarafından
+çağrılmaktadır. ``kernel_clone`` fonksiyonunun kullandığı ``kernel_clone_args`` yapısının ``fn`` elemanı çekirdek
+içerisindeki fonksiyonların adreslerini tutmak için bulundurulmuştur. Bu eleman ``kernel_thread`` gibi bazı çekirdek
+fonksiyonları tarafından akışın çekirdeğin bir fonksiyonundan başlatılması amacıyla kullanılmaktadır.
+
+*glibc* kütüphanesindeki ``clone`` fonksiyonu sembolik makine dilinde 64 bit Intel mimarisi için şöyle yazılmıştır:
+
+.. code-block:: asm
+
+    ENTRY (__clone)
+        testq   %rdi,%rdi          /* fn == NULL ? -> EINVAL */
+        jz      SYSCALL_ERROR_LABEL
+        testq   %rsi,%rsi          /* stack == NULL ? -> EINVAL */
+        jz      SYSCALL_ERROR_LABEL
+
+        andq    $-16, %rsi         /* psABI 16-byte alignment */
+        movq    %rcx, -8(%rsi)     /* arg -> new stack */
+        subq    $16, %rsi
+        movq    %rdi, 0(%rsi)      /* fn  -> new stack */
+
+        movq    %rdx, %rdi         /* flags */
+        ...
+        movl    $SYS_ify(clone), %eax
+        syscall
+
+        testq   %rax,%rax
+        jl      SYSCALL_ERROR_LABEL
+        jz      L(thread_start)    /* child: rax == 0 */
+        ret                        /* parent: rax == child TID */
+
+    L(thread_start):
+        xorl    %ebp, %ebp         /* mark outermost frame */
+        popq    %rax               /* fn  */
+        popq    %rdi               /* arg */
+        call    *%rax
+        movq    %rax, %rdi         /* fn's return value -> exit status */
+        movl    $SYS_ify(exit), %eax
+        syscall                    /* exit (thread), not exit_group */
+
+Burada önce ``sys_clone`` sistem fonksiyonu çağrılmıştır. Sistem fonksiyonu geri döndüğünde de parametre olarak verilen
+``fn`` fonksiyonu çağrılmıştır. Eğer akış ``fn`` fonksiyonundan geri dönerse bu kez ``sys_exit`` sistem fonksiyonunun
+çağrıldığına dikkat ediniz. Yani görüldüğü gibi aslında yeni akış ``sys_clone`` sistem fonksiyonunun sonundan
+başlatılmaktadır ve bu ``fn`` fonksiyonunun çağrılması kütüphane tarafından yapılmaktadır.
+
+``clone`` fonksiyonunun ``stack`` parametresi stack alanının sonunun adresini (yani stack alanının en yüksek adresini)
+almaktadır. Stack alanının yukarıya doğru büyüdüğünü anımsayınız:
+
+.. figure:: _static/clone-stack-area.png
+   :align: center
+   :width: 65%
+
+Bu stack alanı ``malloc`` fonksiyonuyla ya da doğrudan ``mmap`` fonksiyonuyla tahsis edilebilir.
+
+Fonksiyonun ``flags`` parametresi hangi ``task_struct`` elemanlarının sığ kopyalanacağını belirtmektedir. Default
+durumda ``task_struct`` elemanları derin kopyalanmaktadır. ``flags`` parametresi için kullanılabilecek bayraklar
+şunlardır:
+
+.. figure:: _static/clone-flags-table.png
+   :align: center
+   :width: 60%
+
+Örneğin fonksiyonun ``flags`` parametresine ``CLONE_VM`` bayrağı girilirse yeni yaratılan ``task_struct`` nesnesinin
+``mm`` elemanı üst prosesin (ya da thread'in) ``task_struct`` nesnesinin ``mm`` elemanı ile aynı ``mm_struct`` nesnesini
+gösteriyor durumda olur. Thread yaratmak için bu bayrak kullanılmaktadır. Örneğin ``CLONE_FILES`` bayrağı
+``task_struct`` içerisindeki ``files_struct`` nesnesini gösteren ``files`` elemanının sığ kopyalanacağını yani
+paylaşılacağını belirtmektedir. Thread'lerin ayrı bir dosya betimleyici tablosu yoktur. Dolayısıyla thread'ler
+yaratırken bu bayrak da girilmektedir. ``CLONE_FS`` üst prosesin (ya da thread'in) ``task_struct`` yapısındaki ``fs``
+göstericisinin gösterdiği ``fs_struct`` nesnesinin paylaşılacağını belirtmektedir. ``fs_struct`` içerisinde prosesin kök
+dizininin, çalışma dizininin, ``umask`` değerinin tutulduğunu anımsayınız. ``CLONE_SIGHAND`` bayrağı yeni yaratılan
+prosesin üst proses ile aynı sinyal eylemlerine sahip olacağını belirtmektedir. Yani üst prosesin sinyal eylemleri
+(``sighand_struct`` nesnesi) alt proses tarafından da kullanılmaktadır. ``CLONE_THREAD`` bayrağı yeni yaratılan
+``task_struct`` nesnesinin prosesin thread listesine yerleştirilmesi gerektiğini belirtmektedir. Bir thread prosesin
+hangi thread'i tarafından yaratılmış olursa olsun yeni yaratılan thread'in ``task_struct`` nesnesinin üst nesnesi
+prosesin ana thread'i olmaktadır. ``CLONE_THREAD`` bu etkiyi de yaratmaktadır. Thread'ler ``CLONE_THREAD`` bayrağı
+kullanılarak yaratılmaktadır. ``CLONE_PARENT`` bayrağı yeni yaratılan ``task_struct`` nesnesinin üst prosesini,
+``clone`` çağrısını yapan proses değil, ``clone`` çağrısını yapan prosesin üst prosesi yapar. Yani yeni yaratılan
+``task_struct`` nesnesi ``clone`` çağrısını yapan prosesin alt prosesi değil, kardeşi (sibling) olur. Örneğin B
+``task_struct`` nesnesi C ``task_struct`` nesnesini ``clone`` ile yaratıyor olsun. B ``task_struct`` nesnesinin üst
+prosesinin A ``task_struct`` nesnesi olduğunu varsayalım. ``CLONE_PARENT`` kullanılmazsa şu durum oluşacaktır:
+
+.. figure:: _static/clone-parent-default-tree.png
+   :align: center
+   :width: 22%
+
+``CLONE_PARENT`` kullanılırsa durum şöyle olacaktır:
+
+.. figure:: _static/clone-parent-flag-tree.png
+   :align: center
+   :width: 20%  
+
+``CLONE_THREAD`` bayrağı zaten bu etkiyi de yaratmaktadır. Ancak ``CLONE_THREAD`` aynı zamanda yeni yaratılan
+``task_struct`` nesnesini prosesin thread listesine de eklemektedir.
+
+``flags`` parametresinin en düşük anlamlı byte'ı alt proses (ya da thread) bittiğinde onu yaratan prosese (ya da
+thread'e) gönderilecek sinyalin numarasını belirtmektedir. Tipik olarak proses yaratımında alt proses sonlandığında üst
+prosese ``SIGCHLD`` sinyalini göndermektedir. Eğer en düşük anlamlı byte 0 girilirse alt proses (ya da thread)
+sonlandığında üst prosese (ya da thread'e) sinyal göndermemektedir. Örneğin hedef bir thread yaratmaksa ``flags``
+parametresinin düşük anlamlı byte'ı 0'da tutulur. Çünkü thread'ler sonlandığında üst thread'e sinyal göndermezler.
+Tabii yukarıdaki bayrakların hepsinde düşük anlamlı byte'ların bitleri 0 durumundadır.
+
+Fonksiyonun dördüncü parametresi birinci parametrede girilen fonksiyona geçirilecek argümanı belirtmektedir.
+
+Fonksiyonun geri kalan üç parametresi bazı bayrakların kullanılması durumunda girilmektedir.
+
+Fonksiyon başarı durumunda yaratılan ``task_struct`` nesnesinin PID değerine, başarısızlık durumunda -1  değerine
+geri dönmektedir. Burada bir noktaya dikkat ediniz. *glibc* ``clone`` fonksiyonu kendi içerisinde ``sys_clone``
+fonksiyonunu çağırmaktadır. ``sys_clone`` fonksiyonu ise tıpkı ``fork`` fonksiyonunda olduğu gibi başarı durumunda üst
+proseste alt prosesin PID değeri ile alt proseste  0 değeriyle geri dönmektedir. Ancak *glibc* ``clone`` fonksiyonu
+zaten bu durumu ele alıp alt proseste parametresiyle aldığı fonksiyonu çağırmaktadır.
+
+*glibc* kütüphanesinin ``clone`` fonksiyonu yukarıda da belirttiğimiz gibi aslında doğrudan ``sys_clone`` sistem
+fonksiyonunu çağırmamaktadır. *glibc* ``clone`` fonksiyonu bir sarma fonksiyon durumundadır. Bizden akışın başlatılacağı
+fonksiyonun adresini ve stack adresini istemektedir. Halbuki biz örneğin ``fork`` etkisi yaratmak istediğimizde bu
+parametrelerin ``sys_clone`` fonksiyonuna geçirilmesini istemeyiz. Bu durumda kullanıcı modunda bazen bizim *glibc*
+``clone`` fonksiyonunu değil doğrudan ``sys_clone`` fonksiyonunu çağırmamız gerekebilir. Ayrıca yukarıda da
+belirttiğimiz gibi ``sys_clone3`` isimli daha aşağı seviyeli (yani doğrudan ``kernel_clone`` fonksiyonunun talep ettiği
+``kernel_clone_args`` parametresi alan) sistem fonksiyonu da bulunmaktadır. Ancak yukarıda da belirttiğimiz gibi
+kullanıcı modundan çağırabileceğimiz ``sys_clone3`` sistem fonksiyonunu sarmalayan bir *glibc* kütüphane fonksiyonu
+yoktur. Tabii biz istersek bu sistem fonksiyonunu *glibc* kütüphanesindeki ``syscall`` fonksiyonu yoluyla da
+çağırabiliriz. Aşağıda ``syscall`` fonksiyonu yoluyla ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonlarını çağıran
+sarma fonksiyon örnekleri verilmiştir:
+
+.. code-block:: c
+
+    pid_t sys_clone_wrapper(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    {
+        return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
+    }
+
+    pid_t sys_clone3_wrapper(struct clone_args *args, size_t size)
+    {
+        return (pid_t)syscall(SYS_clone3, args, size);
+    }
+
+Buradaki ``clone_args`` yapısı ``<linux/sched.h>`` dosyası içerisinde tanımlanmıştır. ``clone_args`` yapısı çekirdeğin
+kullandığı ``kernel_clone_args`` yapısı ile bire bir aynı değildir, ancak ona benzemektedir:
+
+.. code-block:: c
+
+    struct clone_args {
+        __aligned_u64 flags;
+        __aligned_u64 pidfd;
+        __aligned_u64 child_tid;
+        __aligned_u64 parent_tid;
+        __aligned_u64 exit_signal;
+        __aligned_u64 stack;
+        __aligned_u64 stack_size;
+        __aligned_u64 tls;
+        __aligned_u64 set_tid;       /* 5.5 */
+        __aligned_u64 set_tid_size;  /* 5.5 */
+        __aligned_u64 cgroup;        /* 5.7 */
+    };
+
+``sys_clone3`` sistem fonksiyonunun kodunu yukarıda vermiştik. Yeniden anımsatmak istiyoruz:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE2(clone3, struct clone_args __user *, uargs, size_t, size)
+    {
+        int err;
+
+        struct kernel_clone_args kargs;
+        pid_t set_tid[MAX_PID_NS_LEVEL];
+
+    #ifdef __ARCH_BROKEN_SYS_CLONE3
+    #warning clone3() entry point is missing, please fix
+        return -ENOSYS;
+    #endif
+
+        kargs.set_tid = set_tid;
+
+        err = copy_clone_args_from_user(&kargs, uargs, size);
+        if (err)
+            return err;
+
+        if (!clone3_args_valid(&kargs))
+            return -EINVAL;
+
+        return kernel_clone(&kargs);
+    }
+
+Görüldüğü gibi ``sys_clone3`` sistem fonksiyonu ``copy_clone_args_from_user`` çağrısı ile ``clone_args`` yapısı
+içerisindeki elemanları ``kernel_clone_args`` yapısına yerleştirmektedir.
+
+Burada bir noktaya dikkatinizi çekmek istiyoruz. *glibc* kütüphanesinin ``clone`` fonksiyonunun ``flags`` parametresi ve
+``sys_clone`` sistem fonksiyonunun ``flags`` parametresi düşük anlamlı byte'ında üst prosese yollanacak sinyalin
+numarasını almaktadır. ``sys_clone`` sistem fonksiyonu bu byte'ı ``kernel_clone_args`` yapısının ``exit_signal``
+elemanına atayıp ``kernel_clone`` fonksiyonunu çağırmaktadır. ``sys_clone3`` fonksiyonunun böyle bir ``flags``
+parametresi yoktur. Dolayısıyla bu sinyal numarası ``clone_args`` yapısının ``flags`` elemanına değil doğrudan
+``exit_signal`` elemanına yerleştirilmelidir.
+
+Şimdi biz ``fork`` işlemini ``clone`` mekanizmasıyla yapmak isteyelim. Bunun için ``sys_clone`` ya da ``sys_clone3``
+sistem fonksiyonlarına bir ``CLONE_XXX`` bayrağının girilmesine gerek yoktur. Tek yapılacak şey alt proses sonlandığında
+üst prosese ``SIGCHLD`` sinyalinin gönderilmesini sağlamaktır. Yukarıda da belirttiğimiz gibi *glibc* kütüphanesinin
+``clone`` sarma fonksiyonu bizden fonksiyon adresi ve stack adresi istemektedir. Halbuki ``fork`` semantiği böyle
+değildir. Bu nedenle ``fork`` işlemi için biz *glibc* ``clone`` fonksiyonunu doğrudan kullanamayız. Ancak ``sys_clone``
+ve ``sys_clone3`` sistem fonksiyonlarıyla bunu yapabiliriz. ``sys_fork`` sistem fonksiyonunun da zaten aynı
+``kernel_clone`` fonksiyonunu çağırdığını anımsayınız:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE0(fork)
+    {
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Biz ``fork`` işlemini aşağıdaki gibi ``sys_clone3`` sistem fonksiyonunu çağırarak gerçekleştirebiliriz:
+
+.. code-block:: c
+
+    pid_t sys_clone3_wrapper(struct clone_args *args, size_t size)
+    {
+        return (pid_t)syscall(SYS_clone3, args, size);
+    }
+
+    pid_t myfork(void)
+    {
+        struct clone_args args = {.exit_signal = SIGCHLD};
+
+        return sys_clone3_wrapper(&args, sizeof(args));
+    }
+
+Aşağıda örneği bütünsel olarak veriyoruz:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sys/syscall.h>
+    #include <linux/sched.h>
+    #include <unistd.h>
+    #include <signal.h>
+    #include <sys/wait.h>
+
+    void exit_sys(const char *msg);
+
+    pid_t sys_clone3_wrapper(struct clone_args *args, size_t size)
+    {
+        return (pid_t)syscall(SYS_clone3, args, size);
+    }
+
+    pid_t myfork(void)
+    {
+        struct clone_args args = {.exit_signal = SIGCHLD};
+
+        return sys_clone3_wrapper(&args, sizeof(args));
+    }
+
+    int main(void)
+    {
+        pid_t pid;
+
+        if ((pid = myfork()) == -1)
+            exit_sys("myfork");
+
+        if (pid == 0) {
+            printf("child process...\n");
+        }
+        else {
+            printf("parent process...\n");
+            if (waitpid(pid, NULL, 0) == -1)
+                exit_sys("waitpid");
+        }
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Şimdi de ``sys_clone`` fonksiyonu ile ``fork`` işlemini yapalım. Bunun için ``sys_clone`` fonksiyonunda yalnızca
+``flags`` parametresi için ``SIGCHLD`` değerini argüman olarak girip diğer parametreleri 0 ya da ``NULL`` olarak
+bırakabiliriz. Örneğin:
+
+.. code-block:: c
+
+    pid_t sys_clone(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    {
+        return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
+    }
+
+    if ((pid = sys_clone(SIGCHLD, 0, NULL, NULL, 0)) == -1)
+        exit_sys("sys_clone");
+
+``sys_clone`` fonksiyonunun aldığı parametreleri ``kernel_clone_args`` yapısına yerleştirerek ``kernel_clone``
+fonksiyonunu çağırdığını anımsayınız:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+                    int __user *, parent_tidptr,
+                    int __user *, child_tidptr,
+                    unsigned long, tls)
+    {
+        struct kernel_clone_args args = {
+            .flags = (lower_32_bits(clone_flags) & ~CSIGNAL),
+            .pidfd = parent_tidptr,
+            .child_tid = child_tidptr,
+            .parent_tid = parent_tidptr,
+            .exit_signal = (lower_32_bits(clone_flags) & CSIGNAL),
+            .stack = newsp,
+            .tls = tls,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Aşağıda örneği bütünsel olarak veriyoruz:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sys/syscall.h>
+    #include <linux/sched.h>
+    #include <unistd.h>
+    #include <signal.h>
+    #include <sys/wait.h>
+
+    void exit_sys(const char *msg);
+
+    pid_t sys_clone_wrapper(unsigned long flags, void *stack, int *parent_tid, int *child_tid, unsigned long tls)
+    {
+        return (pid_t)syscall(SYS_clone, flags, stack, parent_tid, child_tid, tls);
+    }
+
+    pid_t myfork(void)
+    {
+        return sys_clone_wrapper(SIGCHLD, 0, NULL, NULL, 0);
+    }
+
+    int main(void)
+    {
+        pid_t pid;
+
+        if ((pid = myfork()) == -1)
+            exit_sys("myfork");
+
+        if (pid == 0) {
+            printf("child process...\n");
+        }
+        else {
+            printf("parent process...\n");
+            if (waitpid(pid, NULL, 0) == -1)
+                exit_sys("waitpid");
+        }
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Şimdi de *glibc* kütüphanesindeki sarma ``clone`` fonksiyonu ile thread yaratmaya bir örnek verelim. Thread yaratmak
+için aşağıdaki ``CLONE_XXX`` bayraklarını kullanabiliriz:
+
+.. code-block:: c
+
+    flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+            CLONE_THREAD | CLONE_SYSVSEM |
+            CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
+
+Bu bayraklardan görüldüğü gibi yaratılan yeni ``task_struct`` içerisindeki önemli alanlar onu yaratan ``task_struct``
+nesnesindeki alanlardan sığ kopyalama yoluyla alınmaktadır. Bu bayraklarla yeni yaratılan thread akışı onu yaratan
+akıştaki aynı bellek alanını, aynı dosya sistemi bilgilerini, aynı açık dosyaları kullanmaktadır. Yaratım şöyle
+yapılabilir:
+
+.. code-block:: c
+
+    void *stack;
+    int flags;
+    int pid;
+
+    stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
+                 MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+    if (stack == MAP_FAILED)
+        exit_sys("mmap");
+
+    /*
+    if ((stack = malloc(STACK_SIZE)) == NULL) {
+        fprintf(stderr, "cannot allocate memory!..\n");
+        exit(EXIT_FAILURE);
+    }
+    */
+
+    flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+            CLONE_THREAD | CLONE_SYSVSEM |
+            CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
+
+    if ((pid = clone(proc_start, (char *)stack + STACK_SIZE, flags, NULL)) == -1)
+        exit_sys("clone");
+
+Burada ``stack`` için alan ``mmap`` fonksiyonuyla tahsis edilmiştir. Aslında bu tahsisatı biz ``malloc`` fonksiyonuyla
+da yapabilirdik. Zaten ``malloc`` fonksiyonu da 128 KB'tan büyük alanları ``mmap`` ile tahsis etmektedir. ``mmap``
+çağrısındaki ``MAP_STACK`` bayrağı da aslında gerekli değildir. Bu bayrağın önemli bir işlevi yoktur. Güncel
+çekirdeklerde yalnızca tahsisatın büyük sayfalar (huge pages) kullanılarak yapılmasını engellemektedir.
+
+Burada bir noktaya daha dikkatinizi çekmek istiyoruz. ``CLONE_THREAD`` bayrağı girildiğinde yaratılan akış bir alt
+proses durumunda olmadığı için onun beklenmesi de ``wait`` fonksiyonlarıyla yapılamamaktadır. POSIX kütüphanesindeki
+``pthread_join`` fonksiyonu bu beklemeyi futex mekanizmasını kullanarak yapmaktadır.
+
+Örneği bütünsel olarak aşapıda veriyoruz:
+
+.. code-block:: c
+
+    #define _GNU_SOURCE
+
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sched.h>
+    #include <unistd.h>
+    #include <sys/mman.h>
+
+    #define STACK_SIZE    (4096 * 4096)    /* 16 MB */
+
+    int proc_start(void *arg);
+    void exit_sys(const char *msg);
+
+    int main(void)
+    {
+        void *stack;
+        int flags;
+        int pid;
+
+        stack = mmap(NULL, STACK_SIZE, PROT_READ | PROT_WRITE,
+                     MAP_PRIVATE | MAP_ANONYMOUS | MAP_STACK, -1, 0);
+        if (stack == MAP_FAILED)
+            exit_sys("mmap");
+
+        /*
+        if ((stack = malloc(STACK_SIZE)) == NULL) {
+            fprintf(stderr, "cannot allocate memory!..\n");
+            exit(EXIT_FAILURE);
+        }
+        */
+
+        flags = CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND |
+                CLONE_THREAD | CLONE_SYSVSEM |
+                CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID;
+
+        if ((pid = clone(proc_start, (char *)stack + STACK_SIZE, flags, NULL)) == -1)
+            exit_sys("clone");
+
+        for (int i = 0; i < 10; ++i) {
+            printf("main thread: %d\n", i);
+            sleep(1);
+        }
+
+        return 0;
+    }
+
+    int proc_start(void *arg)
+    {
+        for (int i = 0; i < 10; ++i) {
+            printf("created thread: %d\n", i);
+            sleep(1);
+        }
+
+        return 0;
+    }
+
+    void exit_sys(const char *msg)
+    {
+        perror(msg);
+        exit(EXIT_FAILURE);
+    }
+
+Peki bir thread'i biz *glibc* kütüphanesinin sarma fonksiyonu yerine doğrudan ``sys_clone`` ya da ``sys_clone3`` sistem
+fonksiyonlarıyla nasıl yaratabilirdik? Bu sistem fonksiyonları akışı çekirdek içerisinden başlatmaktadır. Dolayısıyla
+thread akışının bir fonksiyondan başlatılabilmesi için *glibc* kütüphanesindeki ``clone`` fonksiyonu gibi bir sarma fonksiyonun
+yazılması gerekir.
+
+fork ve clone Sistem Fonksiyonlarının Gerçekleştirimi
+=====================================================
+
+Şimdi çekirdekte ``sys_fork`` ve ``sys_clone``, ``sys_clone3`` gibi sistem fonksiyonlarının gerçekleştirimi üzerinde
+duralım. Daha önce de belirttiğimiz gibi aslında bu sistem fonksiyonları farklı argümanlarla ``kernel_clone``
+fonksiyonunu çağırmaktadır. Yani çekirdekteki ana ``clone`` işlevselliği ``kernel_clone`` fonksiyonu tarafından
+sağlanmaktadır. Bu fonksiyonun export edilmediğini söylemiştik. ``kernel_clone`` fonksiyonunun parametrik yapısı
+şöyledir:
+
+.. code-block:: c
+
+    pid_t kernel_clone(struct kernel_clone_args *args);
+
+Fonksiyonun ``kernel_clone_args`` isimli bir yapı nesnesinin adresini aldığını daha önce de belirtmiştik. Dolayısıyla
+aslında ``sys_fork``, ``sys_clone`` ve ``sys_clone3`` sistem fonksiyonları aldıkları parametreleri ``kernel_clone_args``
+nesnesine yerleştirip ``kernel_clone`` fonksiyonunu çağırmaktadır. Bu fonksiyonların güncel çekirdeklerdeki
+tanımlamalarını tazelemek amacıyla aşağıda yeniden veriyoruz:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE5(clone, unsigned long, clone_flags, unsigned long, newsp,
+                    int __user *, parent_tidptr,
+                    int __user *, child_tidptr,
+                    unsigned long, tls)
+    {
+        struct kernel_clone_args args = {
+            .flags = (lower_32_bits(clone_flags) & ~CSIGNAL),
+            .pidfd = parent_tidptr,
+            .child_tid = child_tidptr,
+            .parent_tid = parent_tidptr,
+            .exit_signal = (lower_32_bits(clone_flags) & CSIGNAL),
+            .stack = newsp,
+            .tls = tls,
+        };
+
+        return kernel_clone(&args);
+    }
+
+    SYSCALL_DEFINE0(fork)
+    {
+    #ifdef CONFIG_MMU
+        struct kernel_clone_args args = {
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    #else
+        /* can not support in nommu mode */
+        return -EINVAL;
+    #endif
+    }
+
+    SYSCALL_DEFINE2(clone3, struct clone_args __user *, uargs, size_t, size)
+    {
+        int err;
+
+        struct kernel_clone_args kargs;
+        pid_t set_tid[MAX_PID_NS_LEVEL];
+
+    #ifdef __ARCH_BROKEN_SYS_CLONE3
+    #warning clone3() entry point is missing, please fix
+        return -ENOSYS;
+    #endif
+
+        kargs.set_tid = set_tid;
+
+        err = copy_clone_args_from_user(&kargs, uargs, size);
+        if (err)
+            return err;
+
+        if (!clone3_args_valid(&kargs))
+            return -EINVAL;
+
+        return kernel_clone(&kargs);
+    }
+
+``sys_clone3`` fonksiyonunun çağırdığı ``copy_clone_args_from_user`` fonksiyonu kullanıcı alanındaki ``clone_args``
+yapısının içeriğini çekirdekteki ``kernel_clone_args`` yapısına kopyalamaktadır.
+
+``kernel_clone`` fonksiyonu başarı durumunda yeni yaratılan ``task_struct`` nesnesinin ``pid`` değerine, başarısızlık
+durumunda ise negatif ``errno`` değerine geri dönmektedir.
+
+Konuya girişte de belirttiğimiz gibi ``fork`` ya da ``clone`` işlemleri önce çağrıyı yapan thread'in ``task_struct``
+nesnesini yeni oluşturulan ``task_struct`` nesnesine kopyalayıp sonra diğer düzeltme işlemlerini yapmaktadır.
+``kernel_clone`` fonksiyonunun temel çağrı zinciri şöyledir:
+
+.. figure:: _static/kernel-clone-call-graph.png
+   :width: 90%
+
+Burada ana işlemin ``copy_process`` fonksiyonu tarafından yapıldığını görüyorsunuz. ``copy_process`` fonksiyonu
+çağrılmadan önce bazı kontroller yapılmıştır. Güncel çekirdeklerde ``kernel_clone`` fonksiyonu ``kernel/fork.c`` dosyası
+içerisinde aşağıdaki gibi tanımlanmıştır:
+
+.. code-block:: c
+
+    pid_t kernel_clone(struct kernel_clone_args *args)
+    {
+        u64 clone_flags = args->flags;
+        struct completion vfork;
+        struct pid *pid;
+        struct task_struct *p;
+        int trace = 0;
+        pid_t nr;
+
+        /*
+         * Creating an empty mount namespace implies creating a new mount
+         * namespace.  Set this before copy_process() so that the
+         * CLONE_NEWNS|CLONE_FS mutual exclusion check works correctly.
+         */
+        if (clone_flags & CLONE_EMPTY_MNTNS) {
+            clone_flags |= CLONE_NEWNS;
+            args->flags = clone_flags;
+        }
+
+        /*
+         * For legacy clone() calls, CLONE_PIDFD uses the parent_tid argument
+         * to return the pidfd. Hence, CLONE_PIDFD and CLONE_PARENT_SETTID are
+         * mutually exclusive. With clone3() CLONE_PIDFD has grown a separate
+         * field in struct clone_args and it still doesn't make sense to have
+         * them both point at the same memory location. Performing this check
+         * here has the advantage that we don't need to have a separate helper
+         * to check for legacy clone().
+         */
+        if ((clone_flags & CLONE_PIDFD) &&
+            (clone_flags & CLONE_PARENT_SETTID) &&
+            (args->pidfd == args->parent_tid))
+            return -EINVAL;
+
+        if (!valid_signal(args->exit_signal))
+            return -EINVAL;
+
+        /*
+         * Determine whether and which event to report to ptracer.  When
+         * called from kernel_thread or CLONE_UNTRACED is explicitly
+         * requested, no event is reported; otherwise, report if the event
+         * for the type of forking is enabled.
+         */
+        if (!(clone_flags & CLONE_UNTRACED)) {
+            if (clone_flags & CLONE_VFORK)
+                trace = PTRACE_EVENT_VFORK;
+            else if (args->exit_signal != SIGCHLD)
+                trace = PTRACE_EVENT_CLONE;
+            else
+                trace = PTRACE_EVENT_FORK;
+
+            if (likely(!ptrace_event_enabled(current, trace)))
+                trace = 0;
+        }
+
+        p = copy_process(NULL, trace, NUMA_NO_NODE, args);
+        add_latent_entropy();
+
+        if (IS_ERR(p))
+            return PTR_ERR(p);
+
+        /*
+         * Do this prior waking up the new thread - the thread pointer
+         * might get invalid after that point, if the thread exits quickly.
+         */
+        trace_sched_process_fork(current, p);
+
+        pid = get_task_pid(p, PIDTYPE_PID);
+        nr = pid_vnr(pid);
+
+        if (clone_flags & CLONE_PARENT_SETTID)
+            put_user(nr, args->parent_tid);
+
+        if (clone_flags & CLONE_VFORK) {
+            p->vfork_done = &vfork;
+            init_completion(&vfork);
+            get_task_struct(p);
+        }
+
+        if (IS_ENABLED(CONFIG_LRU_GEN_WALKS_MMU) && !(clone_flags & CLONE_VM)) {
+            /* lock the task to synchronize with memcg migration */
+            task_lock(p);
+            lru_gen_add_mm(p->mm);
+            task_unlock(p);
+        }
+
+        wake_up_new_task(p);
+
+        /* forking complete and child started to run, tell ptracer */
+        if (unlikely(trace))
+            ptrace_event_pid(trace, pid);
+
+        if (clone_flags & CLONE_VFORK) {
+            if (!wait_for_vfork_done(p, &vfork))
+                ptrace_event_pid(PTRACE_EVENT_VFORK_DONE, pid);
+        }
+
+        put_pid(pid);
+        return nr;
+    }
+
+
+

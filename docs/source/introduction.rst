@@ -1,7 +1,7 @@
 .. _giris:
 
 ===========
-Giriş
+**Giriş**
 ===========
 
 Gereksinimler
@@ -24,7 +24,6 @@ https://elixir.bootlin.com/linux/ sitesini kullanacağız. Bu sitede Linux'un 0.
 versiyonundan günümüzdeki en son versiyonuna kadar bütün resmi versiyonlarının kaynak
 kodları bulunmaktadır ve bu kaynak kodlar üzerinde gezintiler (navigation) yapılabilmektedir.
 
-
 İşletim Sistemi Nedir?
 ======================
 
@@ -33,7 +32,7 @@ kullanıcı arasında arayüz oluşturan sistem programlarıdır. Bilgisayar bil
 öncülerinin çoğu işletim sistemlerini bir kaynak yöneticisi (resource manager) olarak
 tanımlamıştır.
 
-.. image:: /_static/os-layers.svg
+.. image:: /_static/os-layers.png
    :alt: İşletim sistemi katmanları
    :align: center
 
@@ -74,10 +73,11 @@ sistemlerinde bash gibi komut satırı, GNOME, KDE gibi pencere yöneticileri, W
 masaüstü (Explorer), macOS'teki masaüstü (Aqua) bu işletim sistemlerinin kabuk kısımlarını
 oluşturmaktadır.
 
-.. image:: /_static/os-kernel-shell.svg
+.. image:: /_static/os-kernel-shell.png
     :alt: İşletim sistemi katmanları
     :align: center
     :width: 25%
+    :class: fig-mapping1
 
 Peki işletim sistemi bu kadar temel donanım yönetimini sağlıyorsa işletim sistemi olmadan
 programlama yapılabilir mi? İşletim sistemi olmadan programlama faaliyetine halk arasında
@@ -591,67 +591,12 @@ değiştirilmiştir. 2011 yılında 3.0, 2015 yılında 4.0, 2019 yılında 5.0,
 Linux çekirdeklerinin versiyonları ve bu versiyonlarda eklenen önemli özellikler aşağıdaki
 tabloda verilmiştir.
 
-.. list-table:: Linux Çekirdeği Sürüm Geçmişi
-   :header-rows: 1
-   :widths: 10 18 72
-
-   * - Sürüm
-     - Tarih
-     - Önemli Yenilikler
-   * - 0.01
-     - Ağustos 1991
-     - Linus Torvalds tarafından duyurulan ilk sürüm; sadece temel fonksiyonlara sahipti.
-   * - 1.0
-     - Mart 1994
-     - İlk resmi sürüm; çoklu işlemci desteği yoktu. Ağ üzerinden TCP/IP desteği sağlandı.
-   * - 1.2
-     - Mart 1995
-     - x86 dışı mimarilere (Alpha, MIPS) ilk destekler geldi.
-   * - 2.0
-     - Haziran 1996
-     - SMP (Simetrik Çoklu İşlemci) desteği eklendi. Daha fazla mimari desteği sunuldu.
-   * - 2.2
-     - Ocak 1999
-     - Gelişmiş ağ yığını, IPv6 desteği, daha fazla SMP ölçeklenebilirliği.
-   * - 2.4
-     - Ocak 2001
-     - USB, PCMCIA ve Bluetooth desteği; 64 GB RAM'e kadar bellek desteği (PAE ile).
-   * - 2.6
-     - Aralık 2003
-     - Yeni scheduler (O(1)), udev ile dinamik aygıt yönetimi, sysfs, Native POSIX Thread
-       Library (NPTL), preemptive kernel.
-   * - 3.0
-     - Temmuz 2011
-     - Büyük bir teknik değişiklik yok; sadece sürüm numarası sadeleştirildi (2.6.x'lerin
-       devamı).
-   * - 4.0
-     - Nisan 2015
-     - Canlı kernel güncelleme (live patching) özelliği eklendi.
-   * - 5.0
-     - Mart 2019
-     - Yeni donanım desteği, enerji verimliliği iyileştirmeleri, Adiantum şifreleme
-       algoritması.
-   * - 5.4
-     - Kasım 2019
-     - Lockdown modu, fs-verity desteği.
-   * - 5.10
-     - Aralık 2020
-     - EXT4 ve Btrfs iyileştirmeleri, AMD GPU desteği.
-   * - 5.15
-     - Kasım 2021
-     - NTFS3 dosya sistemi, yeni I/O kontrolcüsü.
-   * - 6.0
-     - Ekim 2022
-     - Rust diline ilk çekirdek içi destek, Scheduler ve TCP performans iyileştirmeleri.
-   * - 6.1
-     - Aralık 2022
-     - Rust desteği genişletildi, Intel AMX desteği.
-   * - 6.6
-     - Kasım 2023
-     - Apple Silicon (M1/M2) desteği, yeni enerji yönetimi özellikleri.
+.. figure:: _static/kernel-versions-table.png
+   :alt: Linux Çekirdeği Sürüm Tarihçesi
+   :align: center
+   :width: 70%
 
 Linux monolithic bir çekirdek yapısına sahiptir. Büyük ölçüde POSIX uyumu bulunmaktadır.
-
 
 Linux Dağıtımları
 ==================
@@ -675,38 +620,10 @@ Toplamda iki yüzün üzerinde Linux dağıtımının olduğu söylenebilir. Anc
 az sayıda dağıtım çok popüler olmuştur. Bazı dağıtımlar bazı dağıtımlardan fork edilerek
 oluşturulmuştur. Aşağıda en çok kullanılan dağıtımlara ilişkin dağıtım ağacı verilmektedir:
 
-.. code-block:: text
-
-    Linux
-    ├── Debian
-    │   ├── Ubuntu
-    │   │   ├── Linux Mint
-    │   │   ├── Pop!_OS
-    │   │   ├── elementary OS
-    │   │   └── Zorin OS
-    │   ├── Devuan       # Systemd olmayan Debian
-    │   └── Kali Linux   # Güvenlik test amaçlı
-    ├── Red Hat Linux (eski)
-    │   ├── Fedora       # Topluluk temelli, RHEL'in test yatağı
-    │   │   └── RHEL (Red Hat Enterprise Linux)
-    │   │       ├── CentOS (→ 2021 sonrası CentOS Stream)
-    │   │       ├── AlmaLinux
-    │   │       └── Rocky Linux
-    ├── Slackware
-    │   └── Slax         # Hafif sürüm
-    ├── Arch Linux
-    │   ├── Manjaro
-    │   └── EndeavourOS
-    ├── Gentoo
-    │   └── Calculate Linux
-    ├── SUSE Linux
-    │   ├── openSUSE Leap
-    │   └── openSUSE Tumbleweed
-    ├── Android          # Mobil, Linux çekirdeğine dayalı
-    ├── Alpine Linux     # Minimal, güvenli, konteyner dostu
-    └── Chrome OS
-        └── Chromium OS  # Açık kaynak tabanı
-
+.. figure:: _static/linux-distro-tree.png
+   :alt: Linux Dağıtımları Soy Ağacı
+   :width: 60%
+    
 En çok kullanılan Linux dağıtımları aşağıda özetlenmiştir.
 
 **Debian:** En önemli ve en eski Linux dağıtımlarından biridir. Knoppix, Mint ve Ubuntu
@@ -724,9 +641,8 @@ ticari bir versiyonu da vardır. ZYpp, YaST ve RPM paket yöneticilerini kullanm
 **Slackware:** En eski Linux dağıtımıdır. 1993 yılında oluşturulmuştur. Sürdürümü yavaş
 olmakla birlikte hala devam etmektedir.
 
-
-POSIX Standartları
-===================
+POSIX ve SUS Standartları
+=========================
 
 1980'li yıllarda AT&T ya da BSD kodlarından türetilmiş olan ve çoğunluğu şirketlere ait
 olan pek çok UNIX türevi işletim sistemi oluşturuldu. Bu işletim sistemleri birbirlerine
@@ -781,35 +697,9 @@ Linux çekirdeğinin kaynak kod ağacı üzerinde temel dizinler aynı kalmak ü
 içerisinde çeşitli değişiklikler yapılmıştır. Biz burada çekirdeğin son versiyonlarını
 dikkate alarak açıklamalar yapacağız. Linux kaynak kod ağacındaki temel dizinler şunlardır:
 
-.. code-block:: text
-
-    linux-6.x/
-    ├── arch/          → Mimarilere özel kodlar (x86, ARM, RISC-V, vb.)
-    ├── block/         → Blok aygıt altyapısı
-    ├── certs/         → Kernel modül imzalama için sertifikalar
-    ├── crypto/        → Kriptografik algoritmalar ve API'ler
-    ├── Documentation/ → Belgeler (API, özellikler, davranışlar)
-    ├── drivers/       → Aygıt sürücüleri (net, usb, gpu, vb.)
-    ├── fs/            → Dosya sistemi sürücüleri (ext4, btrfs, vb.)
-    ├── include/       → Global başlık dosyaları (headers)
-    ├── io_uring/      → 5.1 çekirdeği ile eklenen asenkron io_uring sistem fonksiyonları
-    ├── init/          → Kernelin ilk başlatma kodları
-    ├── ipc/           → IPC mekanizmaları (semaphore, message queue, vb.)
-    ├── kernel/        → Temel kernel işlevleri (zamanlayıcı, process, vb.)
-    ├── lib/           → Genel amaçlı yardımcı fonksiyonlar
-    ├── mm/            → Bellek yönetimi
-    ├── net/           → Ağ yığını (TCP/IP, socket, protokoller)
-    ├── rust/          → Rust dili ile yazılmış çekirdek kodları (6.x ile)
-    ├── samples/       → Örnek kodlar (eBPF, modül kodları, vb.)
-    ├── scripts/       → Derleme sürecine yardımcı betikler
-    ├── security/      → Güvenlik altyapısı (LSM, SELinux, AppArmor, vb.)
-    ├── sound/         → Ses sürücüleri (ALSA, vb.)
-    ├── tools/         → Kullanıcı uzayı araçları (perf, bpftool, vb.)
-    ├── usr/           → Yerleşik initramfs oluşturmak için
-    ├── virt/          → Sanallaştırma (KVM, Xen, vb.)
-    ├── MAINTAINERS    → Dosyaların kim tarafından korunduğu bilgisi
-    ├── Makefile       → Ana derleme talimatı
-    └── Kconfig        → Kernel yapılandırma seçenekleri
+.. figure:: _static/kernel-source-tree.png
+   :alt: Linux çekirdek kaynak ağacı
+   :width: 70%
 
 Dizinlerin açıklamaları aşağıda verilmiştir.
 
@@ -903,8 +793,8 @@ Dizinlerin açıklamaları aşağıda verilmiştir.
 ``virt``
     Burada çekirdeğin sanallaştırmaya hizmet eden kodları bulundurulmaktadır.
 
-İşletim Sistemlerinin Sistemlerinin Boot Edilmesi
-=================================================
+İşletim Sistemlerinin Boot Süreci
+=================================
 
 İşletim sisteminin otomatik olarak yüklenerek çalışır hale getirilmesi sürecine *boot* işlemi denilmektedir. 
 (*Boot* terimi İngilizce *askeri bottan (çizmeden)* gelmektedir.) Biz bilgisayar sistemine güç verdiğimizde bir 
@@ -960,7 +850,6 @@ kodunun işletim sistemini yüklemesi genel olarak mümkün değildir. Bunun tem
 O halde tek çıkar yol ROM'daki programın diskteki bir önyükleyiciyi yüklemesi ve işletim sisteminin yüklenmesinin
 bu program tarafından yapılmasıdır.
 
-
 Önyükleyici (Bootloader) Programlar
 --------------------------------------
 
@@ -1000,33 +889,18 @@ yazılmıştır. Özetle ROM'da bulunan bu aşağı seviyeli kodlar ilgili donan
 programcıları tarafından yazılmaktadır. Belli bir süredir bu tür BIOS alanlarında EEPROM teknolojisi kullanıldığı
 için BIOS güncellemeleri de yapılabilmektedir.
 
-
 Genel Boot Akışı
 -----------------
 
 İşletim sisteminin yüklenmesi pek çok donanım ve platformda aşağıdaki aşamalardan geçilerek yapılmaktadır:
 
-.. graphviz::
+.. figure:: _static/general-boot.png
+   :align: center
+   :class: fig-mapping2
+   :width: 30%
 
-   digraph genel_boot {
-       rankdir=TB;
-       graph [bgcolor="transparent", pad="0.3"];
-       node [shape=box, style="rounded,filled", fillcolor="#ddeeff",
-             fontname="DejaVu Sans", fontsize=11, margin="0.25,0.12", width=3.2];
-       edge [arrowhead=vee, arrowsize=0.9, color="#336699", penwidth=1.5];
-
-       A [label="Mikroişlemci reset edilir"];
-       B [label="ROM'daki reset vektöründe\nbulunan kodlar çalışır"];
-       C [label="ROM'daki kodlar diskteki önceden\nbelirlenmiş bloğu RAM'e yükler\nve çalıştırır"];
-       D [label="RAM'e yüklenen küçük program\nönyükleyiciyi RAM'e yükler"];
-       E [label="Önyükleyici işletim sistemini yükler\nve başlangıç kodlarını çalıştırır"];
-
-       A -> B -> C -> D -> E;
-   }
-
-
-Boot Aşamaları Terminolojisi
-------------------------------
+Boot Aşamalarına İlişkin Terminolojisi
+--------------------------------------
 
 Sistem reset edildiğinde tüm boot işlemi bir bütünün parçaları gibi düşünülürse burada devreye giren programlara
 birer aşama numarası da verilebilmektedir. Örneğin boot işleminin reset vektöründe bulunan kısmına *birinci aşama
@@ -1044,7 +918,6 @@ Bugün pek çok masaüstü Linux dağıtımında GRUB isimli önyükleyici progr
 Linux çekirdek imajını belleğe yükleyerek çalıştırmaktadır. Linux'un çekirdek parametreleri de bu önyükleyici
 tarafından kullanıcıdan alınıp Linux'a verilmektedir. Biz kursumuzda çekirdek derlemesi yaparken ve sistemi
 çekirdekle boot ederken önyükleyicinin GRUB olduğunu varsayacağız.
-
 
 PC Sistemlerinde Boot Süreci (Klasik BIOS)
 -------------------------------------------
@@ -1081,27 +954,12 @@ yoluyla kullanıcıya da sorulabilmektedir.
 UEFI BIOS öncesindeki eski BIOS sistemini kullanan (*legacy BIOS*) PC sistemlerindeki boot sürecini aşağıdaki
 gibi özetleyebiliriz:
 
-.. graphviz::
-
-   digraph pc_legacy_boot {
-       rankdir=TB;
-       graph [bgcolor="transparent", pad="0.3"];
-       node [shape=box, style="rounded,filled", fillcolor="#ddeeff",
-             fontname="DejaVu Sans", fontsize=11, margin="0.25,0.12", width=3.6];
-       edge [arrowhead=vee, arrowsize=0.9, color="#336699", penwidth=1.5];
-
-       A [label="PC'ye güç verilir\nMikroişlemci reset edilir"];
-       B [label="EEPROM'daki BIOS kodları\ntemel hazırlık işlemlerini yapar"];
-       C [label="BIOS, diskin ilk sektörünü (MBR)\nRAM'e yükler ve akışı devreder"];
-       D [label="MBR'deki program\nönyükleyiciyi RAM'e yükler"];
-       E [label="Önyükleyici, seçilen disk bölümünün\nboot sektörünü RAM'e yükler"];
-       F [label="Boot sektör\nişletim sistemini yükler"];
-       G [label="Akış işletim sistemi\nkodlarına devredilir",
-          fillcolor="#c8e6c9"];
-
-       A -> B -> C -> D -> E -> F -> G;
-   }
-
+.. figure:: _static/pc-legacy-boot.png
+   :align: center
+   :alt: PC legacy boot
+   :class: fig-mapping2
+   :width: 30%
+   
 Kursumuzda UEFI BIOS sistemlerinin işlevi ve temel çalışma mekanizması başka bir bölümde ele alınacaktır.
 
 Yukarıda da belirttiğimiz gibi bugünkü Linux yüklü olan Intel x86 tabanlı PC sistemlerinde genellikle önyükleyici

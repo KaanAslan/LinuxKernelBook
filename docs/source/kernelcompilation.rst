@@ -1,6 +1,6 @@
-===========================================
-Çekirdeğin Derlenmesi
-===========================================
+==========================
+**Çekirdeğin Derlenmesi**
+==========================
 
 Bu bölümde ayrıntılı bir biçimde Linux çekireğinin derlenmesi sürecini ele alacapız.
 
@@ -96,7 +96,6 @@ kullanılmayan) bir parametre gördüğünde onu dikkate almamaktadır. Ancak bi
 Biz kursumuzda çeşitli bölümlerde çekirdeğin bazı komut satırı parametreleri hakkında bazı
 açıklamalarda bulunacağız.
 
-
 Çekirdeği Yeniden Derlemenin Gerektiği Durumlar
 ================================================
 
@@ -114,13 +113,11 @@ gerektiği tipik durumlar şunlardır:
 - Yeni çıkan çekirdek kodlarının kullanılabilir hale getirilmesi için ya da eski çekirdeklerin
   kullanımını sağlamak için.
 
-
 Çekirdek Derlemesi Hakkında
 ============================
 
 Bu bölümde çekirdek kodlarının nasıl derleneceği ve derlenmiş olan çekirdekle sistemin nasıl boot
 edileceği üzerinde duracağız.
-
 
 Çapraz Derleme
 --------------
@@ -132,7 +129,6 @@ işlemcilerinin bulunduğu gömülü aygıtlar için Linux çekirdeğini derleme
 çapraz derleme faaliyetidir. Çapraz derleme işlemleri için *çapraz araç zincirlerinin (cross
 toolchains)* kullanılması gerekmektedir. Linux çekirdeğinin derlenmesinde yalnızca C derleyicisi
 değil pek çok yardımcı programlara da gereksinim duyulmaktadır.
-
 
 Çekirdek Kaynak Kodlarının İndirilmesi ve Açılması
 --------------------------------------------------
@@ -197,25 +193,10 @@ formatındadır. *gzip* ile *zip* aynı algoritmaları kullandığından perform
 
 Her format için ayrı araçlar mevcuttur:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 20 25 25
-
-   * - Format
-     - Sıkıştırma
-     - Açma
-   * - gzip
-     - ``gzip``
-     - ``gunzip``
-   * - bz2
-     - ``bzip2``
-     - ``bunzip2``
-   * - xz
-     - ``xz``
-     - ``unxz``
-   * - zip
-     - ``zip``
-     - ``unzip``
+.. figure:: _static/compression-tools-table.png
+   :alt: Sıkıştırma Formatları ve Araçları
+   :align: center
+   :width: 40%
 
 *tar* programının en çok kullanılan seçenekleri şunlardır: ``-c`` (tar'lamak için), ``-x`` (açmak
 için), ``-v`` (ayrıntılı çıktı), ``-f`` (``.tar`` dosyasını belirtmek için; seçenek listesinin
@@ -403,7 +384,6 @@ geçilerek yapılacağını göreceğiz. Sonra çekirdeğin önemli konfigürasy
 duracağız. Sonra da çekirdekte bazı değişiklikler yapıp sistemin değiştirilmiş çekirdekle açılmasını
 sağlayacağız.
 
-
 Çekirdek Derleme Adımları
 =========================
 
@@ -421,7 +401,6 @@ kullanmaktadır. Çekirdeğin derlenmesi için gerekebilecek programları şöyl
 
    $ sudo apt update
    $ sudo apt install build-essential libncurses-dev bison flex libssl-dev libelf-dev dwarves
-
 
 Adım 2: Kaynak Kodların İndirilmesi ve Açılması
 -------------------------------------------------
@@ -759,32 +738,15 @@ diske erişebilir hale gelir.
 Geçici kök dosya sistemi aynı zamanda işletim sistemini *güvenli kipte (safe mode)* açmak için ve
 sistem güncellemelerinde de kullanılmaktadır.
 
-Debian türevi dağıtımlarda geçici kök dosya sistemini oluşturmak için *"update-initramfs"* komutu
+Debian türevi dağıtımlarda geçici kök dosya sistemini oluşturmak için "update-initramfs" komutu
 kullanılmaktadır. Bu komut da *mkinitramfs* komutunu çalıştırmaktadır. Geçici kök dosya sistemi
 oluşturulurken bu komutlar işlemlerini kabaca aşağıdaki adımlarla gerçekleştirmektedir:
 
-.. graphviz::
-
-   digraph initramfs {
-       rankdir=TB;
-       graph [bgcolor="transparent", fontname="Arial", fontsize=11];
-       node [shape=box, style="rounded,filled", fillcolor="#dbeafe",
-             fontname="Arial", fontsize=10, margin="0.3,0.12", width=5.0];
-       edge [arrowsize=0.8, color="#4a5568"];
-
-       s1 [label="1.  Geçici çalışma dizini oluştur  (mktemp -d)"];
-       s2 [label="2.  Temel dizin yapısını oluştur\n(dev, proc, sys, bin, sbin, lib, etc...)"];
-       s3 [label="3.  busybox veya temel araçları kopyala"];
-       s4 [label="4.  Hook'ları çalıştır  (/usr/share + /etc altındakiler)\nHer hook: ihtiyaç duyduğu binary/kütüphane/modülü geçici dizine kopyalar"];
-       s5 [label="5.  Çekirdek modüllerini işle\n(initramfs.conf'taki MODULES değerine göre: most | dep | list | none)"];
-       s6 [label="6.  /init script'ini yerleştir"];
-       s7 [label="7.  Tüm içeriği cpio arşivi olarak paketle"];
-       s8 [label="8.  Belirtilen algoritmayla sıkıştır  (gzip / lz4 / xz / zstd)"];
-       s9 [label="/boot/initrd.img-<kernel-version> olarak yaz",
-           fillcolor="#bbf7d0"];
-
-       s1 -> s2 -> s3 -> s4 -> s5 -> s6 -> s7 -> s8 -> s9;
-   }
+.. figure:: _static/initramfs.png
+   :align: center
+   :alt: simplefs disk organizasyonu
+   :class: fig-mapping4
+   :width: 40%
 
 *"make install"* komutu masaüstü sistemlerde sırasıyla şunları yapmaktadır:
 
@@ -924,7 +886,6 @@ Dosyanın içeriği aşağıdaki formata uygun satırlardan oluşmaktadır:
 
 Bu dosya silinirse yine *"depmod -a"* komutu ile oluşturulabilir.
 
-
 modules.order
 --------------
 
@@ -934,7 +895,6 @@ yazılmış aygıt sürücüler daha sonra yazılanlardan daha önce yüklenir. 
 bir soruna yol açmaz. Ancak modüllerin belli sırada yüklenmemesi bazı durumlarda bozukluklara da
 neden olabilmektedir. Bu dosyanın silinmesi durumunda yine *"depmod -a"* komutuyla oluşturulabilmektedir.
 
-
 Manuel Kurulum
 ===============
 
@@ -943,33 +903,17 @@ imajı ve geçici kök dosya sistemi dosyaları default yerlerin dışında baş
 bulundurulabilir; önyükleyiciye bu konuda bilgi verilebilir. Ancak yukarıdaki dosyaların hedef
 sistemde bulundurulduğu default yerler şöyledir:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 40 60
-
-   * - Dosya
-     - Hedef Dizin
-   * - Çekirdek İmajı
-     - ``/boot``
-   * - Çekirdek Sembol Tablosu
-     - ``/boot``
-   * - Modül Dosyaları
-     - ``/lib/modules/<çekirdek_sürümü>/kernel``
-   * - Geçici Kök Dosya Sistemi Dosyası
-     - ``/boot``
+.. figure:: _static/kernel-install-dirs-table.png
+   :alt: Çekirdek Kurulum Dosyaları ve Hedef Dizinleri
+   :align: center
+   :width: 55%
 
 İsteğe bağlı olarak aşağıdaki dosyalar da hedef sisteme konuşlandırılabilir:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 40 60
-
-   * - Dosya
-     - Hedef Dizin
-   * - Konfigürasyon Dosyası
-     - ``/boot``
-   * - Modüllere İlişkin Bazı Dosyalar
-     - ``/lib/modules/<çekirdek_sürümü>``
+.. figure:: _static/kernel-extra-install-dirs-table.png
+   :alt: Diğer Kurulum Dosyaları ve Hedef Dizinleri
+   :align: center
+   :width: 55%
 
 Peki yukarıda belirttiğimiz dosyalar hedef sistemdeki ilgili dizinlere hangi isimlerle
 kopyalanmalıdır? Tipik isimlendirme şöyle olmalıdır (buradaki ``<çekirdek_sürümü>``, *"uname -r"*
@@ -1016,7 +960,6 @@ Tüm bölümleri açmak için *unmkinitramfs* programından faydalanabilirsiniz:
 Bu komutla geçici kök dosya sistemine ilişkin arşiv dosyası ``initrd`` isimli dizinin altına
 açılacaktır.
 
-
 Çekirdek Sürüm Yazısının Belirlenmesi
 ---------------------------------------
 
@@ -1058,7 +1001,6 @@ yapılabilir (kaynak kök dizinde bulunduğumuzu varsayıyoruz):
    komutunu kullanmaktır. Benzer biçimde çekirdek dosyalarının ve gerekli diğer dosyaların uygun
    yerlere kopyalanması için de en etkin yöntem *"make install"* komutudur.
 
-
 GRUB Yapılandırması
 =====================
 
@@ -1096,7 +1038,6 @@ programın bulunduğu yerin ``apt`` kayıtlarına eklenmesi gerekmektedir:
    $ sudo apt-get update
    $ sudo apt-get install grub-customizer
 
-
 Çekirdek Derleme Süreci Özeti
 ================================
 
@@ -1113,7 +1054,6 @@ Yukarıdaki adımların özeti şöyledir:
 7. Modüller ve ilgili dosyalar hedefe *"sudo make modules_install"* komutu ile konuşlandırılır.
 8. Çekirdek imajı ve ilgili dosyalar masaüstü sistemlerde *"sudo make install"* komutu ile hedefe
    konuşlandırılır.
-
 
 Çekirdeğin Sistemden Kaldırılması
 ====================================
@@ -1263,23 +1203,12 @@ dosya ve dizinleri ``Kconfig`` dosyasında belirtmek zorunda değiliz.
 
 *"make menuconfig"* menüsünde seçenekler için birkaç seçme biçimi bulunmaktadır:
 
-.. list-table::
-   :header-rows: 1
-   :widths: 15 85
-
-   * - Gösterim
-     - Anlamı
-   * - ``[ ]``
-     - Seçilebilir ya da seçilmeyebilir. Seçildiğinde ``[*]`` biçiminde gösterilir.
-   * - ``< >``
-     - Üç konumlu seçenek: boş (seçilmedi), ``<M>`` (modül) ya da ``<*>`` (çekirdek içine gömülü).
-   * - ``-*-``
-     - Seçilememezlik yapılamaz; ilgili özellik mutlaka çekirdek kodlarında bulunmalıdır.
-   * - değer
-     - İlgili özellik için doğrudan bir değer girilmektedir.
+.. figure:: _static/menuconfig-notation-table.png
+   :alt: menuconfig Gösterimleri
+   :align: center
+   :width: 60%
 
 Tabii *"make menuconfig"* menüsünde yapılan her şey aslında ``.config`` dosyasına yansıtılmaktadır.
-
 
 Konfigürasyon Seçeneklerinin Kaynak Kodlara Yansıtılması
 ==========================================================
@@ -1409,11 +1338,6 @@ biçimde de derleme sürecine ekleyebilmektedir:
 
 Burada eğer konfigürasyon yapılırken ilgili seçenek ``y`` biçiminde (yani ``[*]`` ya da ``<*>``
 biçiminde) geçilmişse bu durumda biz de ilgili dosyayı derlemeye dahil etmiş olduk.
-
-
-.. rubric:: ── 9. Ders · 16 Ağustos 2025, Cumartesi ──
-
-----
 
 Yeni Dizin için Makefile ve Kconfig Dosyaları
 ===============================================
@@ -1671,7 +1595,6 @@ değişiklikler için *"make modules_install"* yapılmasına gerek olmadığın�
 *"make modules_install"* işleminden önce eski ``/lib/modules/<çekirdek_sürümü>`` dizinini *"rm -r"* komutu
 ile silmek daha güvenli bir yaklaşımdır.
 
-
 Çekirdek ve Modül İmzalama
 ============================
 
@@ -1810,7 +1733,6 @@ sürücü dosyalarının imzalandığını belirtmiştik. Aynı makinede aygıt 
 oluşturulan imza bilgisi de kullanılmaktadır. Yani biz aynı makinede bir aygıt sürücü derlediğimizde
 aygıt sürücümüz de zaten imzalanmış olacaktır.
 
-
 Kök Dosya Sisteminin Oluşturulması
 =====================================
 
@@ -1829,7 +1751,6 @@ dosya sistemi de oluşturulabilmektedir. Bazı dağıtımların bu işi yapan ö
 oluşturabilmektedir. Ancak bu araçların bazıları esnek değildir. Özellikle gömülü sistemlerde düşük bir
 sistem kaynağının olduğu dikkate alındığında bu araçların bazıları minimalist bir kurulum
 sağlayamamaktadır.
-
 
 ``debootstrap`` ile Kök Dosya Sistemi Oluşturma
 -------------------------------------------------
@@ -1891,7 +1812,6 @@ Bu komut hem birinci aşama hem de ikinci aşama işlemleri yapıp bitirecektir.
 .. code-block:: bash
 
    $ sudo chroot myrootfs
-
 
 Geçici Kök Dosya Sisteminin Oluşturulması
 ------------------------------------------
