@@ -1757,7 +1757,7 @@ fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle tanımlanmıştır:
 Fonksiyonun temel çağrı zinciri şöyledir:
 
 .. figure:: _static/dup-task-struct-call-chain.png
-   :width: 60%
+   :width: 58%
 
 Burada ``alloc_task_struct_node`` fonksiyonu belirtilen NUMA düğümünden ``task_struct`` için oluşturulmuş olan dilim
 önbelleğini kullanarak ``task_struct`` nesnesini tahsis etmektedir. Bu fonksiyon da şöyle tanımlanmıştır:
@@ -1885,3 +1885,23 @@ içerisinde aşağıdaki gibi tanımlanmıştır:
             struct rcu_head rcu;            /* RCU deletion hook */
         };
     } __randomize_layout;
+
+Görüldüğü gibi bu yapı içerisinde prosesin tüm yetkisel bilgileri bulunmaktadır. Eski çekirdeklerde bu bilgiler doğrudan
+``task_struct`` içerisinde tutuluyordu. Linux sistemlerinin *yetenek (capability)* denilen bir özelliği desteklediğinden
+bahsetmiştik. Yetenek (capability) klasik UNIX sistemlerinin *ya hep ya hiç* kısıtlayıcılığını ortadan kaldırmak için
+Linux sistemlerine sokulmuştur. Bu sayede bir proses *root* olmasa bile (etkin kullanıcı ID'si 0 olmasa bile) bazı
+yeteneklere sahip olabilmektedir. ``cred`` yapısı içerisinde prosesin yeteneklerine ilişkin bilgilerin de tutulduğuna
+dikkat ediniz.
+
+``copy_creds`` fonksiyonunda ``clone`` bayraklarına da bakılarak işlemi uygulayan ``task_struct`` nesnesindeki
+``cred`` ve ``real_cred`` göstericileri yeni ``task_struct`` nesnesine kopyalanmaktadır.
+
+``copy_files`` fonksiyonu yaratımı yapan ``task_struct`` nesnesindeki açık dosya bilgilerini yeni yaratılan
+``task_struct`` nesnesine ``clone`` bayraklarına bakarak kopyalamaktadır. Anımsanacağı gibi ``task_struct`` nesnesinin
+içerisindeki ``files`` göstericisi ``files_struct`` nesnesini gösteriyordu. ``files_struct`` nesnesinin ``fdt`` elemanı
+da ``file`` nesnelerinin adreslerini tutan ve ismine *dosya betimleyici tablosu (file descriptor table)* denilen
+gösterici dizisinin adresini tutuyordu:
+
+.. figure:: _static/access-to-fdtable.png
+   :align: center
+   :width: 87%
