@@ -1501,7 +1501,7 @@ nesnesini yeni oluşturulan ``task_struct`` nesnesine kopyalayıp sonra diğer d
 ``kernel_clone`` fonksiyonunun temel çağrı zinciri şöyledir:
 
 .. figure:: _static/kernel-clone-call-graph.png
-   :width: 90%
+   :width: 80%
 
 Burada ana işlemin ``copy_process`` fonksiyonu tarafından yapıldığını görüyorsunuz. ``copy_process`` fonksiyonu
 çağrılmadan önce bazı kontroller yapılmıştır. Güncel çekirdeklerde ``kernel_clone`` fonksiyonu ``kernel/fork.c`` dosyası
@@ -1609,5 +1609,149 @@ içerisinde aşağıdaki gibi tanımlanmıştır:
         return nr;
     }
 
+Fonksiyonda önce bazı ``clone`` bayraklarının ve sonlanma sinyalinin geçerliliğinin kontrol edildiğini görüyorsunuz.
+Sonra *trace* işlemleri için belirlemeler yapılmıştır. Ancak yukarıda da belirttiğimiz gibi ana işlevsellik
+``copy_process`` fonksiyonu tarafından yapılmaktadır.
 
+``copy_process`` fonksiyonunda önce ``clone`` bayraklarının tutarlı ve geçerli olup olmadığı kontrol edilmiştir.
+Sonra ``dup_task_struct`` fonksiyonu çağrılarak yeni bir ``task_struct`` nesnesi yaratılmış, çağrıyı yapan thread'in
+``task_struct`` nesnesinin içeriği yeni yaratılan ``task_struct`` nesnesine kopyalanmıştır.
+
+.. code-block:: c
+
+    __latent_entropy struct task_struct *copy_process(
+            struct pid *pid,
+            int trace,
+            int node,
+            struct kernel_clone_args *args)
+    {
+        /* ... */
+
+        p = dup_task_struct(current, node);
+        if (!p)
+            goto fork_out;
+
+        /* ... */
+    }
+
+``dup_task_struct`` fonksiyonuna geçirilen ``current`` göstericisinin o anda çalışmakta olan thread'in
+``task_struct`` nesnesini gösterdiğini anımsayınız. Fonksiyona geçirilen ``node`` argümanı yeni ``task_struct``
+nesnesinin hangi NUMA düğümünden tahsis edileceğini belirtmektedir. Güncel çekirdeklerde ``dup_task_struct``
+fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    static struct task_struct *dup_task_struct(struct task_struct *orig, int node)
+    {
+        struct task_struct *tsk;
+        int err;
+
+        if (node == NUMA_NO_NODE)
+            node = tsk_fork_get_node(orig);
+        tsk = alloc_task_struct_node(node);
+        if (!tsk)
+            return NULL;
+
+        err = arch_dup_task_struct(tsk, orig);
+        if (err)
+            goto free_tsk;
+
+        err = alloc_thread_stack_node(tsk, node);
+        if (err)
+            goto free_tsk;
+
+    #ifdef CONFIG_THREAD_INFO_IN_TASK
+        refcount_set(&tsk->stack_refcount, 1);
+    #endif
+        account_kernel_stack(tsk, 1);
+
+        err = scs_prepare(tsk, node);
+        if (err)
+            goto free_stack;
+
+    #ifdef CONFIG_SECCOMP
+        /*
+         * We must handle setting up seccomp filters once we're under
+         * the sighand lock in case orig has changed between now and
+         * then. Until then, filter must be NULL to avoid messing up
+         * the usage counts on the error path calling free_task.
+         */
+        tsk->seccomp.filter = NULL;
+    #endif
+
+        RCU_INIT_POINTER(tsk->exec_state, NULL);
+
+        setup_thread_stack(tsk, orig);
+        clear_user_return_notifier(tsk);
+        clear_tsk_need_resched(tsk);
+        set_task_stack_end_magic(tsk);
+        clear_syscall_work_syscall_user_dispatch(tsk);
+
+    #ifdef CONFIG_STACKPROTECTOR
+        tsk->stack_canary = get_random_canary();
+    #endif
+        if (orig->cpus_ptr == &orig->cpus_mask)
+            tsk->cpus_ptr = &tsk->cpus_mask;
+        dup_user_cpus_ptr(tsk, orig, node);
+
+        /*
+         * One for the user space visible state that goes away when reaped.
+         * One for the scheduler.
+         */
+        refcount_set(&tsk->rcu_users, 2);
+        /* One for the rcu users */
+        refcount_set(&tsk->usage, 1);
+    #ifdef CONFIG_BLK_DEV_IO_TRACE
+        tsk->btrace_seq = 0;
+    #endif
+        tsk->splice_pipe = NULL;
+        tsk->task_frag.page = NULL;
+        tsk->wake_q.next = NULL;
+        tsk->worker_private = NULL;
+
+        kcov_task_init(tsk);
+        kmsan_task_create(tsk);
+        kmap_local_fork(tsk);
+
+    #ifdef CONFIG_FAULT_INJECTION
+        tsk->fail_nth = 0;
+    #endif
+
+    #ifdef CONFIG_BLK_CGROUP
+        tsk->throttle_disk = NULL;
+        tsk->use_memdelay = 0;
+    #endif
+
+    #ifdef CONFIG_ARCH_HAS_CPU_PASID
+        tsk->pasid_activated = 0;
+    #endif
+
+    #ifdef CONFIG_MEMCG
+        tsk->active_memcg = NULL;
+    #endif
+
+    #ifdef CONFIG_X86_BUS_LOCK_DETECT
+        tsk->reported_split_lock = 0;
+    #endif
+
+    #ifdef CONFIG_SCHED_MM_CID
+        tsk->mm_cid.cid = MM_CID_UNSET;
+        tsk->mm_cid.active = 0;
+        INIT_HLIST_NODE(&tsk->mm_cid.node);
+    #endif
+
+    #ifdef CONFIG_BPF_SYSCALL
+        RCU_INIT_POINTER(tsk->bpf_storage, NULL);
+        tsk->bpf_ctx = NULL;
+    #endif
+        return tsk;
+
+    free_stack:
+        exit_task_stack_account(tsk);
+        free_thread_stack(tsk);
+    free_tsk:
+        free_task_struct(tsk);
+        return NULL;
+    }
+    
 
