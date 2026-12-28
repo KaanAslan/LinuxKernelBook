@@ -1501,7 +1501,7 @@ nesnesini yeni oluşturulan ``task_struct`` nesnesine kopyalayıp sonra diğer d
 ``kernel_clone`` fonksiyonunun temel çağrı zinciri şöyledir:
 
 .. figure:: _static/kernel-clone-call-graph.png
-   :width: 80%
+   :width: 85%
 
 Burada ana işlemin ``copy_process`` fonksiyonu tarafından yapıldığını görüyorsunuz. ``copy_process`` fonksiyonu
 çağrılmadan önce bazı kontroller yapılmıştır. Güncel çekirdeklerde ``kernel_clone`` fonksiyonu ``kernel/fork.c`` dosyası
@@ -1757,6 +1757,7 @@ fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle tanımlanmıştır:
 Fonksiyonun temel çağrı zinciri şöyledir:
 
 .. figure:: _static/dup-task-struct-call-chain.png
+   :width: 60%
 
 Burada ``alloc_task_struct_node`` fonksiyonu belirtilen NUMA düğümünden ``task_struct`` için oluşturulmuş olan dilim
 önbelleğini kullanarak ``task_struct`` nesnesini tahsis etmektedir. Bu fonksiyon da şöyle tanımlanmıştır:
@@ -1809,4 +1810,78 @@ eşleme (private mapping) yapıldığı için copy-on-write mekanizması devreye
 Özetle ``dup_task_struct`` fonksiyonu yeni bir ``task_struct`` nesnesini yaratıp alt proses ya da thread için onu
 kullanıma hazır hâle getirmektedir.
 
+Yeni Yaratılan task_struct Nesnesinin Düzeltilmesi
+--------------------------------------------------
 
+``copy_process`` fonksiyonunda ``dup_task_struct`` fonksiyonu ile yeni bir ``task_struct`` nesnesi yaratılıp üst
+``task_struct`` nesnesinden yeni yaratılan ``task_struct`` nesnesine byte byte kopyalama yapıldıktan sonra artık sıra
+yeni yaratılan ``task_struct`` nesnesinin düzeltilmesine gelmiştir. Daha önce de belirttiğimiz gibi bu düzeltme işlemi
+``clone`` bayraklarına bakılarak sığ ya da derin biçimde yapılabilmektedir. ``copy_process`` fonksiyonu içerisinde
+``task_struct`` nesnesinin çeşitli alanlarının düzeltmesi ve duruma göre derin biçimde kopyalanması ``copy_xxx``
+fonksiyonları yoluyla gerçekleştirilmektedir:
+
+.. figure:: _static/kernel-clone-call-chain.png
+   :align: left
+   :width: 87%
+
+Bu ``copy`` fonksiyonlarının bazılarını inceleyelim. (Bazı ``copy`` fonksiyonları henüz görmediğimiz konulara ilişkin
+olduğu için burada onların ayrıntılarına girmeyeceğiz.)
+
+``copy_creds`` fonksiyonu çağrıyı yapan thread'in "gerçek ve etkin kullanıcı ve grup ID'leri gibi" yetkisel alanlarını
+düzeltmektedir. Güncel çekirdeklerde prosesin yetkisel bilgilerinin bulunduğu nesnelerin adresleri ``task_struct``
+içerisindeki üç farklı elemanda tutulmaktadır:
+
+.. code-block:: c
+
+    struct task_struct {
+        /* ... */
+        const struct cred __rcu *ptracer_cred;
+        const struct cred __rcu *real_cred;         /* Objective and real subjective task credentials (COW): */
+        const struct cred __rcu *cred;              /* Effective (overridable) subjective task credentials (COW): */
+        /* ... */
+    };
+
+Burada çekirdek test işlemlerinde ``cred`` göstericisinin gösterdiği yerdeki yetkisel bilgileri kullanmaktadır. ``cred``
+göstericisi normal olarak ``real_cred`` göstericisi ile aynı ``cred`` nesnesini göstermektedir. ``ptracer_cred`` ise
+trace işlemi sırasında kullanılacak yetki derecesini belirtmektedir. ``cred`` yapısı ``include/linux/cred.h`` dosyası
+içerisinde aşağıdaki gibi tanımlanmıştır:
+
+.. code-block:: c
+
+    struct cred {
+        atomic_long_t usage;
+        kuid_t uid;                         /* real UID of the task */
+        kgid_t gid;                         /* real GID of the task */
+        kuid_t suid;                        /* saved UID of the task */
+        kgid_t sgid;                        /* saved GID of the task */
+        kuid_t euid;                        /* effective UID of the task */
+        kgid_t egid;                        /* effective GID of the task */
+        kuid_t fsuid;                       /* UID for VFS ops */
+        kgid_t fsgid;                       /* GID for VFS ops */
+        unsigned securebits;                /* SUID-less security management */
+        kernel_cap_t cap_inheritable;       /* caps our children can inherit */
+        kernel_cap_t cap_permitted;         /* caps we're permitted */
+        kernel_cap_t cap_effective;         /* caps we can actually use */
+        kernel_cap_t cap_bset;              /* capability bounding set */
+        kernel_cap_t cap_ambient;           /* Ambient capability set */
+    #ifdef CONFIG_KEYS
+        unsigned char jit_keyring;          /* default keyring to attach requested
+                                             * keys to */
+        struct key *session_keyring;        /* keyring inherited over fork */
+        struct key *process_keyring;        /* keyring private to this process */
+        struct key *thread_keyring;         /* keyring private to this thread */
+        struct key *request_key_auth;       /* assumed request_key authority */
+    #endif
+    #ifdef CONFIG_SECURITY
+        void *security;                     /* LSM security */
+    #endif
+        struct user_struct *user;           /* real user ID subscription */
+        struct user_namespace *user_ns;     /* user_ns the caps and keyrings are relative to. */
+        struct ucounts *ucounts;
+        struct group_info *group_info;      /* supplementary groups for euid/fsgid */
+        /* RCU deletion */
+        union {
+            int non_rcu;                    /* Can we skip RCU deletion? */
+            struct rcu_head rcu;            /* RCU deletion hook */
+        };
+    } __randomize_layout;
