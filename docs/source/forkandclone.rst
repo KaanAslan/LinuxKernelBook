@@ -1757,7 +1757,56 @@ fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle tanımlanmıştır:
 Fonksiyonun temel çağrı zinciri şöyledir:
 
 .. figure:: _static/dup-task-struct-call-chain.png
-    
 
+Burada ``alloc_task_struct_node`` fonksiyonu belirtilen NUMA düğümünden ``task_struct`` için oluşturulmuş olan dilim
+önbelleğini kullanarak ``task_struct`` nesnesini tahsis etmektedir. Bu fonksiyon da şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    static inline struct task_struct *alloc_task_struct_node(int node)
+    {
+        return kmem_cache_alloc_node(task_struct_cachep, GFP_KERNEL, node);
+    }
+
+``dup_task_struct`` fonksiyonu içerisinde ``alloc_task_struct_node`` çağrısından sonra ``arch_dup_task_struct``
+fonksiyonu çağrılmıştır. İşte işlemi uygulayan thread'in ``task_struct`` nesnesinin yeni ``task_struct`` nesnesine
+kopyalanması bu fonksiyon içerisinde yapılmaktadır. ``arch_dup_task_struct`` fonksiyonu farklı mimariler için onlara
+özgü birtakım ayrıntıları da göz önüne alacak biçimde ayrı ayrı yazılmıştır. Örneğin x86 için bu fonksiyon şöyle
+tanımlanmıştır:
+
+.. code-block:: c
+
+    int arch_dup_task_struct(struct task_struct *dst, struct task_struct *src)
+    {
+        /* fpu_clone() will initialize the "dst_fpu" memory */
+        memcpy_and_pad(dst, arch_task_struct_size, src, sizeof(*dst), 0);
+
+    #ifdef CONFIG_VM86
+        dst->thread.vm86 = NULL;
+    #endif
+
+        return 0;
+    }
+
+Burada görüldüğü gibi işlemi uygulayan thread'in ``task_struct`` nesnesi yeni yaratılan ``task_struct`` nesnesine
+``memcpy_and_pad`` fonksiyonuyla kopyalanmaktadır.
+
+Bundan sonra yeni yaratılan thread için ``alloc_thread_stack_node`` fonksiyonu ile çekirdek stack'i için tahsisat
+yapılmıştır. Thread'lerin hem kullanıcı alanlarında hem de çekirdek alanlarında stack'leri vardır. Thread akışı bir
+sistem fonksiyonu ile çekirdek moduna geçtiğinde bağlamsal geçiş sırasında thread'in stack'i de çekirdek alanında tahsis
+edilen çekirdek stack alanını kullanmaya başlamaktadır. Buna stack değişimi *stack switch* de denilmektedir. Eğer bir
+stack değişimi olmasaydı akış çekirdek moduna geçtiğinde kullanıcı modundaki stack güvensiz olduğu için sistem
+çökertilebilirdi. Thread'lerin çekirdek stack'leri ``task_struct`` yapısının içerisindeki ``stack`` isimli elemanda
+tutulmaktadır. Çekirdek stack'leri tipik olarak 2 sayfa (örneğin 8192 byte) büyüklüğünde tahsis edilmektedir.
+Thread'lerin kullanıcı alanındaki stack'leri zaten ``fork`` işlemi sırasında üst prosesten alınmaktadır. Yani ``fork``
+işlemi sırasında zaten üst prosesin tüm sanal bellek alanı alt prosese kopyalandığı için stack alanı da kopyalanmış
+olmaktadır. Tabii buradaki kopyalama *VMA* düzeyindedir. Alt proseste stack kullanılmaya başlandığında özel
+eşleme (private mapping) yapıldığı için copy-on-write mekanizması devreye girerek alt prosesin fiziksel stack sayfaları
+üst prosesten ayrıştırılmaktadır. Yeni yaratılan thread için çekirdek stack'i tahsis edildikten sonra
+``setup_thread_stack`` fonksiyonu ile asıl ``task_struct`` nesnesinin ``thread_info`` yapısı yeni yaratılan
+``task_struct`` nesnesinin ``thread_info`` yapısına kopyalanmıştır.
+
+Özetle ``dup_task_struct`` fonksiyonu yeni bir ``task_struct`` nesnesini yaratıp alt proses ya da thread için onu
+kullanıma hazır hâle getirmektedir.
 
 
