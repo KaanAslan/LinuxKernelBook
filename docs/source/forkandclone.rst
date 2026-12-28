@@ -1905,3 +1905,10 @@ gösterici dizisinin adresini tutuyordu:
 .. figure:: _static/access-to-fdtable.png
    :align: center
    :width: 80%
+
+Dosya betimleyici tablosunu da şekilsel olarak şöyle betimlemiştik:
+
+.. image:: /_static/fd-table.png
+   :alt: Dosya Betimleyici Tablosu
+   :align: center
+   :width: 55%

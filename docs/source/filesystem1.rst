@@ -883,7 +883,7 @@ biçimde gösteriyoruz:
 .. image:: /_static/fd-table.png
    :alt: Dosya Betimleyici Tablosu
    :align: center
-   :width: 60%
+   :width: 55%
 
 Buradaki sayılar dizinin indekslerini belirtmektedir. Tabii zamanla dosyalar kapanınca bu dizinin elemanlarının da 
 boşa düşeceğine dikkat ediniz. Boş elemanlara NULL adres yerleştirilmektedir. İşte ``open`` POSIX fonksiyonunun 
