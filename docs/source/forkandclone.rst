@@ -1753,5 +1753,11 @@ fonksiyonu ``kernel/fork.c`` dosyası içerisinde şöyle tanımlanmıştır:
         free_task_struct(tsk);
         return NULL;
     }
+
+Fonksiyonun temel çağrı zinciri şöyledir:
+
+.. figure:: _static/dup-task-struct-call-chain.png
     
+
+
 
