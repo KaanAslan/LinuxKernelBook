@@ -1904,4 +1904,4 @@ gösterici dizisinin adresini tutuyordu:
 
 .. figure:: _static/access-to-fdtable.png
    :align: center
-   :width: 87%
+   :width: 80%
