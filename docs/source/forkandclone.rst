@@ -1827,9 +1827,13 @@ fonksiyonları yoluyla gerçekleştirilmektedir:
 Bu ``copy`` fonksiyonlarının bazılarını inceleyelim. (Bazı ``copy`` fonksiyonları henüz görmediğimiz konulara ilişkin
 olduğu için burada onların ayrıntılarına girmeyeceğiz.)
 
-``copy_creds`` fonksiyonu çağrıyı yapan thread'in "gerçek ve etkin kullanıcı ve grup ID'leri gibi" yetkisel alanlarını
-düzeltmektedir. Güncel çekirdeklerde prosesin yetkisel bilgilerinin bulunduğu nesnelerin adresleri ``task_struct``
-içerisindeki üç farklı elemanda tutulmaktadır:
+Yetkisel Bilgilerin Düzeltilmesi
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Üst task_struct nesnesindeki yetkisel bilgiler yeni yaratılan task_struct nesnesine ``copy_creds`` fonksiyonu tarafından
+kopyalanmaktadır. ``copy_creds`` fonksiyonu çağrıyı yapan thread'e ilişkin ``task_struct`` nesnesinin  "gerçek ve etkin 
+kullanıcı ve grup ID'leri gibi" yetkisel alanlarını düzeltmektedir. Güncel çekirdeklerde prosesin yetkisel bilgilerinin 
+bulunduğu nesnelerin adresleri ``task_struct`` içerisindeki üç farklı elemanda tutulmaktadır:
 
 .. code-block:: c
 
@@ -1895,6 +1899,9 @@ dikkat ediniz.
 
 ``copy_creds`` fonksiyonunda ``clone`` bayraklarına da bakılarak işlemi uygulayan ``task_struct`` nesnesindeki
 ``cred`` ve ``real_cred`` göstericileri yeni ``task_struct`` nesnesine kopyalanmaktadır.
+
+files_struct Nesnesinin Düzeltilmesi
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``copy_files`` fonksiyonu yaratımı yapan ``task_struct`` nesnesindeki açık dosya bilgilerini yeni yaratılan
 ``task_struct`` nesnesine ``clone`` bayraklarına bakarak kopyalamaktadır. Anımsanacağı gibi ``task_struct`` nesnesinin
@@ -2289,3 +2296,39 @@ Sonra üst prosesin dosya betimleyici tablosunun bilgileri alt prosese kopyalanm
     /* ... */
 
 ``get_file`` fonksiyonunun dosya nesnesinin sayacını da artırdığını anımsayınız.
+
+Üst prosesin ``task_struct`` öğelerinin alt prosese kopyalanma işleminin ``copy_process`` fonksiyonundaki ``copy_xxx``
+fonksiyonlarıyla yapıldığını belirtmiştik. Üst prosesin çalışma dizini gibi, kök dizini gibi, umask değeri gibi dosya
+sistemine ilişkin bilgilerin ``task_struct`` yapısındaki ``fs_struct`` türünden ``fs`` gösterici elemanında tutulduğunu
+anımsayınız:
+
+.. code-block:: c
+
+    struct task_struct {
+        /* ... */
+
+        struct fs_struct *fs;
+
+        /* ... */
+    };
+
+Çekirdeğin bu kitap yazıldığı zamandaki stabil olmayan 7.3 versiyonunda ``fs`` göstericisinin yanı sıra ``real_fs``
+göstericisi de ``task_struct`` yapısına eklenmiştir. Biz burada ``real_fs`` elemanı üzerinde durmayacağız. Ancak bunlar
+zaten normalde aynı nesneyi göstermektedir. Bunların ayrışması tek bir özel durumda mümkün olmaktadır.
+
+Güncel çekirdeklerdeki ``fs_struct`` yapısını anımsatmak istiyoruz:
+
+.. code-block:: c
+
+    struct fs_struct {
+        int users;
+        seqlock_t seq;
+        int umask;
+        int in_exec;
+        struct path root, pwd;
+    } __randomize_layout;
+
+``fork``/``clone`` işlemi sırasında bu nesnenin üst ``task_struct`` nesnesinden yeni yaratılan ``task_struct`` nesnesine 
+kopyalanması ``copy_process`` fonksiyonundaki ``copy_fs`` fonksiyonu tarafından yapılmaktadır. Güncel çekirdeklerde bu 
+fonksiyon ``kernel/fork.c`` dosyasında şöyle tanımlanmıştır:
+
