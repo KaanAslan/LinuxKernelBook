@@ -1912,3 +1912,380 @@ Dosya betimleyici tablosunu da şekilsel olarak şöyle betimlemiştik:
    :alt: Dosya Betimleyici Tablosu
    :align: center
    :width: 55%
+
+Yaratımı yapan ``task_struct`` nesnesinin tüm içeriğinin ``arch_dup_task_struct`` fonksiyonu tarafından yeni yaratılan
+``task_struct`` nesnesine kopyalandığını belirtmiştik. O halde bu kopyalama sırasında yaratımı yapan ``task_struct``
+nesnesinin ``files`` göstericisi de yeni yaratılan ``task_struct`` nesnesinin ``files`` göstericisine kopyalanmaktadır.
+Bu sığ kopyalama anlamına gelmektedir. Thread'ler yaratılırken bu sığ kopyalama nesne sayaçları da artırılırsa yeterli
+olmaktadır, ancak ``fork`` işlemi yeni bir prosesin yaratılmasına yol açtığı için ``fork`` işlemi sırasında buradaki
+bazı nesnelerin de yaratılan proses için kopyalarının oluşturulması gerekmektedir. Örneğin ``fork`` işlemi sırasında
+yeni yaratılan ``task_struct`` nesnesi için ayrı bir ``files_struct`` nesnesi yaratılmalı ve ayrı bir ``fd`` dizisi yani
+dosya betimleyici tablosu oluşturulmalıdır.
+
+Açık dosya bilgilerinin paylaşılabilirliği için ``clone`` işlemlerinde ``CLONE_FILES`` bayrağının bulundurulduğunu
+anımsayınız. Bu bayrak tipik olarak thread yaratımında kullanılmaktadır. Bu bayrak kullanıldığında ``files_struct``
+nesnesi sığ kopyalanmaktadır. Yani yeni yaratılan ``task_struct`` nesnesinin ``files`` göstericisi yaratımı yapan
+``task_struct`` nesnesindeki ``files`` göstericisi ile aynı ``files_struct`` nesnesini gösterir durumda olur. Böylece
+hem yaratımı yapan ``task_struct`` nesnesi hem de yeni yaratılan ``task_struct`` nesnesi aynı dosya bilgilerinin
+kullanılmasını sağlayacaktır. (Thread'lerin zaten aynı dosyalar üzerinde işlem yaptığını anımsayınız.) ``copy_files``
+fonksiyonu güncel çekirdeklerde şöyle yazılmıştır:
+
+Fonksiyonda önce birkaç kontrol yapılmıştır. Sonra eğer ``CLONE_FILES`` bayrağı set edilmişse yalnızca
+``files_struct`` içerisindeki sayaç artırılmıştır:
+
+.. code-block:: c
+
+    if (clone_flags & CLONE_FILES) {
+        atomic_inc(&oldf->count);
+        return 0;
+    }
+
+Eğer ``CLONE_FILES`` bayrağı set edilmemişse bu durumda yaratımı yapan thread'in ``files_struct`` nesnesi ve dosya
+betimleyici tablosu ``dup_fd`` fonksiyonu ile kopyalanmıştır. ``dup_fd`` fonksiyonu da şöyle yazılmıştır:
+
+.. code-block:: c
+
+    struct files_struct *dup_fd(struct files_struct *oldf, struct fd_range *punch_hole)
+    {
+        struct files_struct *newf;
+        struct file **old_fds, **new_fds;
+        unsigned int open_files, i;
+        struct fdtable *old_fdt, *new_fdt;
+
+        newf = kmem_cache_alloc(files_cachep, GFP_KERNEL);
+        if (!newf)
+            return ERR_PTR(-ENOMEM);
+
+        atomic_set(&newf->count, 1);
+
+        spin_lock_init(&newf->file_lock);
+        newf->resize_in_progress = false;
+        init_waitqueue_head(&newf->resize_wait);
+        newf->next_fd = 0;
+        new_fdt = &newf->fdtab;
+        new_fdt->max_fds = NR_OPEN_DEFAULT;
+        new_fdt->close_on_exec = newf->close_on_exec_init;
+        new_fdt->open_fds = newf->open_fds_init;
+        new_fdt->full_fds_bits = newf->full_fds_bits_init;
+        new_fdt->fd = &newf->fd_array[0];
+
+        spin_lock(&oldf->file_lock);
+        old_fdt = files_fdtable(oldf);
+        open_files = sane_fdtable_size(old_fdt, punch_hole);
+
+        /*
+         * Check whether we need to allocate a larger fd array and fd set.
+         */
+        while (unlikely(open_files > new_fdt->max_fds)) {
+            spin_unlock(&oldf->file_lock);
+
+            if (new_fdt != &newf->fdtab)
+                __free_fdtable(new_fdt);
+
+            new_fdt = alloc_fdtable(open_files);
+            if (IS_ERR(new_fdt)) {
+                kmem_cache_free(files_cachep, newf);
+                return ERR_CAST(new_fdt);
+            }
+
+            /*
+             * Reacquire the oldf lock and a pointer to its fd table
+             * who knows it may have a new bigger fd table. We need
+             * the latest pointer.
+             */
+            spin_lock(&oldf->file_lock);
+            old_fdt = files_fdtable(oldf);
+            open_files = sane_fdtable_size(old_fdt, punch_hole);
+        }
+
+        copy_fd_bitmaps(new_fdt, old_fdt, open_files / BITS_PER_LONG);
+
+        old_fds = old_fdt->fd;
+        new_fds = new_fdt->fd;
+
+        /*
+         * We may be racing against fd allocation from other threads using this
+         * files_struct, despite holding ->file_lock.
+         *
+         * alloc_fd() might have already claimed a slot, while fd_install()
+         * did not populate it yet. Note the latter operates locklessly, so
+         * the file can show up as we are walking the array below.
+         *
+         * At the same time we know no files will disappear as all other
+         * operations take the lock.
+         *
+         * Instead of trying to placate userspace racing with itself, we
+         * ref the file if we see it and mark the fd slot as unused otherwise.
+         */
+        for (i = open_files; i != 0; i--) {
+            struct file *f = rcu_dereference_raw(*old_fds++);
+            if (f) {
+                get_file(f);
+            } else {
+                __clear_open_fd(open_files - i, new_fdt);
+            }
+            rcu_assign_pointer(*new_fds++, f);
+        }
+        spin_unlock(&oldf->file_lock);
+
+        /* clear the remainder */
+        memset(new_fds, 0, (new_fdt->max_fds - open_files) * sizeof(struct file *));
+
+        rcu_assign_pointer(newf->fdt, new_fdt);
+
+        return newf;
+    }
+
+Fonksiyonda önce birkaç kontrol yapılmıştır. Sonra eğer ``CLONE_FILES`` bayrağı set edilmişse yalnızca
+``files_struct`` içerisindeki sayaç artırılmıştır:
+
+.. code-block:: c
+
+    if (clone_flags & CLONE_FILES) {
+        atomic_inc(&oldf->count);
+        return 0;
+    }
+
+Eğer ``CLONE_FILES`` bayrağı set edilmemişse bu durumda yaratımı yapan thread'in ``files_struct`` nesnesi ve dosya
+betimleyici tablosu ``dup_fd`` fonksiyonu ile kopyalanmıştır. ``dup_fd`` fonksiyonu da şöyle yazılmıştır:
+
+.. code-block:: c
+
+    struct files_struct *dup_fd(struct files_struct *oldf, struct fd_range *punch_hole)
+    {
+        struct files_struct *newf;
+        struct file **old_fds, **new_fds;
+        unsigned int open_files, i;
+        struct fdtable *old_fdt, *new_fdt;
+
+        newf = kmem_cache_alloc(files_cachep, GFP_KERNEL);
+        if (!newf)
+            return ERR_PTR(-ENOMEM);
+
+        atomic_set(&newf->count, 1);
+
+        spin_lock_init(&newf->file_lock);
+        newf->resize_in_progress = false;
+        init_waitqueue_head(&newf->resize_wait);
+        newf->next_fd = 0;
+        new_fdt = &newf->fdtab;
+        new_fdt->max_fds = NR_OPEN_DEFAULT;
+        new_fdt->close_on_exec = newf->close_on_exec_init;
+        new_fdt->open_fds = newf->open_fds_init;
+        new_fdt->full_fds_bits = newf->full_fds_bits_init;
+        new_fdt->fd = &newf->fd_array[0];
+
+        spin_lock(&oldf->file_lock);
+        old_fdt = files_fdtable(oldf);
+        open_files = sane_fdtable_size(old_fdt, punch_hole);
+
+        /*
+         * Check whether we need to allocate a larger fd array and fd set.
+         */
+        while (unlikely(open_files > new_fdt->max_fds)) {
+            spin_unlock(&oldf->file_lock);
+
+            if (new_fdt != &newf->fdtab)
+                __free_fdtable(new_fdt);
+
+            new_fdt = alloc_fdtable(open_files);
+            if (IS_ERR(new_fdt)) {
+                kmem_cache_free(files_cachep, newf);
+                return ERR_CAST(new_fdt);
+            }
+
+            /*
+             * Reacquire the oldf lock and a pointer to its fd table
+             * who knows it may have a new bigger fd table. We need
+             * the latest pointer.
+             */
+            spin_lock(&oldf->file_lock);
+            old_fdt = files_fdtable(oldf);
+            open_files = sane_fdtable_size(old_fdt, punch_hole);
+        }
+
+        copy_fd_bitmaps(new_fdt, old_fdt, open_files / BITS_PER_LONG);
+
+        old_fds = old_fdt->fd;
+        new_fds = new_fdt->fd;
+
+        /*
+         * We may be racing against fd allocation from other threads using this
+         * files_struct, despite holding ->file_lock.
+         *
+         * alloc_fd() might have already claimed a slot, while fd_install()
+         * did not populate it yet. Note the latter operates locklessly, so
+         * the file can show up as we are walking the array below.
+         *
+         * At the same time we know no files will disappear as all other
+         * operations take the lock.
+         *
+         * Instead of trying to placate userspace racing with itself, we
+         * ref the file if we see it and mark the fd slot as unused otherwise.
+         */
+        for (i = open_files; i != 0; i--) {
+            struct file *f = rcu_dereference_raw(*old_fds++);
+            if (f) {
+                get_file(f);
+            } else {
+                __clear_open_fd(open_files - i, new_fdt);
+            }
+            rcu_assign_pointer(*new_fds++, f);
+        }
+        spin_unlock(&oldf->file_lock);
+
+        /* clear the remainder */
+        memset(new_fds, 0, (new_fdt->max_fds - open_files) * sizeof(struct file *));
+
+        rcu_assign_pointer(newf->fdt, new_fdt);
+
+        return newf;
+    }
+
+Bu noktada önce ``files_struct`` ve ``fdtable`` yapılarını anımsatmak istiyoruz:
+
+.. code-block:: c
+
+    struct files_struct {
+        /*
+         * read mostly part
+         */
+        atomic_t count;
+        bool resize_in_progress;
+        wait_queue_head_t resize_wait;
+
+        struct fdtable __rcu *fdt;
+        struct fdtable fdtab;
+        /*
+         * written part on a separate cache line in SMP
+         */
+        spinlock_t file_lock ____cacheline_aligned_in_smp;
+        unsigned int next_fd;
+        unsigned long close_on_exec_init[1];
+        unsigned long open_fds_init[1];
+        unsigned long full_fds_bits_init[1];
+        struct file __rcu * fd_array[NR_OPEN_DEFAULT];
+    };
+
+    struct fdtable {
+        unsigned int max_fds;
+        struct file __rcu **fd;                 /* current fd array */
+        unsigned long *close_on_exec;
+        unsigned long *open_fds;
+        unsigned long *full_fds_bits;
+        struct rcu_head rcu;
+    };
+
+``dup_fd`` fonksiyonunda önce yeni bir ``files_struct`` nesnesi tahsis edilmiştir:
+
+.. code-block:: c
+
+    newf = kmem_cache_alloc(files_cachep, GFP_KERNEL);
+    if (!newf)
+        return ERR_PTR(-ENOMEM);
+
+Tahsisatın ``files_struct`` nesnelerine ilişkin dilim önbelleğinden yapıldığına dikkat ediniz. Sonra tahsis edilen
+``files_struct`` nesnesinin elemanlarına ilkdeğerleri verilmiştir:
+
+.. code-block:: c
+
+    atomic_set(&newf->count, 1);
+
+    spin_lock_init(&newf->file_lock);
+    newf->resize_in_progress = false;
+    init_waitqueue_head(&newf->resize_wait);
+    newf->next_fd = 0;
+
+Anımsanacağı gibi çekirdek aslında dosya betimleyici tablosunun yerini ``fdt`` göstericisinden hareketle tespit
+etmektedir. ``dup_fd`` fonksiyonu içerisinde ``new_fdt`` göstericisi yeni tahsis edilen ``files_struct`` nesnesindeki
+``fdtab`` elemanını gösterir hâle getirilmiştir:
+
+.. code-block:: c
+
+    new_fdt = &newf->fdtab;
+
+Sonra ``fdtable`` nesnesinin elemanlarına ilk değerleri verilmiştir:
+
+.. code-block:: c
+
+    new_fdt = &newf->fdtab;
+    new_fdt->max_fds = NR_OPEN_DEFAULT;
+    new_fdt->close_on_exec = newf->close_on_exec_init;
+    new_fdt->open_fds = newf->open_fds_init;
+    new_fdt->full_fds_bits = newf->full_fds_bits_init;
+    new_fdt->fd = &newf->fd_array[0];
+
+Burada bir noktaya dikkat ediniz. Aslında ``fork`` işlemini yapan prosesin dosya betimleyici tablosu büyütülmüş olduğu
+için buradaki göstericiler başlangıç nesnelerinden kopmuş da olabilir. ``dup_fd`` fonksiyonunda daha sonra bu durum da
+göz önünde bulundurulup düzeltmeler yapılmaktadır. Önce eski küçük tablo kullanılacakmış gibi işlemlere başlanıp sonra
+düzeltme işleminin yapılmasının zaman kaybı oluşturacağını düşünebilirsiniz. Ancak tek hamlede son durumun
+oluşturulmasının başka maliyetleri de söz konusu olmaktadır. Bu başlangıç nesnelerinin ``long`` türünün bit uzunluğu
+olan değerde olduğunu anımsayınız (yani 32 bit sistemlerde 32, 64 bit sistemlerde 64). Sıradan programların çoğu 64
+dosyadan daha fazla dosyayı açık tutmamaktadır.
+
+``dup_fd`` fonksiyonunda daha sonra üst prosesin dosya betimleyici tablosunun gerçek uzunluğu tespit edilmiştir:
+
+.. code-block:: c
+
+    old_fdt = files_fdtable(oldf);
+    open_files = sane_fdtable_size(old_fdt, punch_hole);
+
+Bundan sonra üst prosesin dosya betimleyici tablosu alt prosesin başlangıçta yaratılan dosya betimleyici tablosundan
+büyükse alt prosesteki tablo genişletilmiştir:
+
+.. code-block:: c
+
+    /* ... */
+
+    while (unlikely(open_files > new_fdt->max_fds)) {
+        spin_unlock(&oldf->file_lock);
+
+        if (new_fdt != &newf->fdtab)
+            __free_fdtable(new_fdt);
+
+        new_fdt = alloc_fdtable(open_files);
+        if (IS_ERR(new_fdt)) {
+            kmem_cache_free(files_cachep, newf);
+            return ERR_CAST(new_fdt);
+        }
+
+        /*
+         * Reacquire the oldf lock and a pointer to its fd table
+         * who knows it may have a new bigger fd table. We need
+         * the latest pointer.
+         */
+        spin_lock(&oldf->file_lock);
+        old_fdt = files_fdtable(oldf);
+        open_files = sane_fdtable_size(old_fdt, punch_hole);
+    }
+
+    /* ... */
+
+Burada neden ``if`` yerine ``while`` döngüsünün kullanıldığını merak edebilirsiniz. spinlock kilidi bırakılınca üst
+prosesin bir thread'i o sırada yeni bir dosya yaratıp bu tabloları büyütmüş olabilir. Tabii ``unlikely`` derleyici
+direktifinden de anlaşılacağı gibi bu durumun gerçekleşme olasılığı çok düşüktür.
+
+Sonra üst prosesin dosya betimleyici tablosunun bilgileri alt prosese kopyalanmıştır:
+
+.. code-block:: c
+
+    /* ... */
+
+    copy_fd_bitmaps(new_fdt, old_fdt, open_files / BITS_PER_LONG);
+
+    old_fds = old_fdt->fd;
+    new_fds = new_fdt->fd;
+
+    for (i = open_files; i != 0; i--) {
+        struct file *f = rcu_dereference_raw(*old_fds++);
+        if (f) {
+            get_file(f);
+        } else {
+            __clear_open_fd(open_files - i, new_fdt);
+        }
+        rcu_assign_pointer(*new_fds++, f);
+    }
+
+    /* ... */
+
+``get_file`` fonksiyonunun dosya nesnesinin sayacını da artırdığını anımsayınız.
