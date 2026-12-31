@@ -2243,7 +2243,6 @@ büyükse alt prosesteki tablo genişletilmiştir:
 .. code-block:: c
 
     /* ... */
-
     while (unlikely(open_files > new_fdt->max_fds)) {
         spin_unlock(&oldf->file_lock);
 
@@ -2265,7 +2264,6 @@ büyükse alt prosesteki tablo genişletilmiştir:
         old_fdt = files_fdtable(oldf);
         open_files = sane_fdtable_size(old_fdt, punch_hole);
     }
-
     /* ... */
 
 Burada neden ``if`` yerine ``while`` döngüsünün kullanıldığını merak edebilirsiniz. spinlock kilidi bırakılınca üst
@@ -2277,7 +2275,6 @@ Sonra üst prosesin dosya betimleyici tablosunun bilgileri alt prosese kopyalanm
 .. code-block:: c
 
     /* ... */
-
     copy_fd_bitmaps(new_fdt, old_fdt, open_files / BITS_PER_LONG);
 
     old_fds = old_fdt->fd;
@@ -2292,7 +2289,6 @@ Sonra üst prosesin dosya betimleyici tablosunun bilgileri alt prosese kopyalanm
         }
         rcu_assign_pointer(*new_fds++, f);
     }
-
     /* ... */
 
 ``get_file`` fonksiyonunun dosya nesnesinin sayacını da artırdığını anımsayınız.
@@ -2365,7 +2361,6 @@ Daha sonra düzeltme işlemi ``CLONE_FS`` bayrağına bakılarak yapılmıştır
 .. code-block:: c
 
     /* ... */
-
     if (clone_flags & CLONE_FS) {
         /* tsk->fs is already what we want */
         read_seqlock_excl(&fs->seq);
@@ -2379,7 +2374,6 @@ Daha sonra düzeltme işlemi ``CLONE_FS`` bayrağına bakılarak yapılmıştır
         return 0;
     }
     tsk->fs = copy_fs_struct(fs);
-
     /* ... */
 
 Görüldüğü gibi ``CLONE_FS`` bayrağı belirtilmişse yalnızca nesnedeki ``users`` sayacı artırılmıştır. Eğer ``CLONE_FS``
@@ -2414,4 +2408,102 @@ Burada önce ``fs_struct`` nesnesi dilim önbelleğinden tahsis edilerek içerik
 Sanal Bellek Alanının Kopyalanması
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+Şimdi de ``fork``/``clone`` işlemi sırasında yeni yaratılan ``task_struct`` nesnesinin sanal bellek alanının nasıl
+düzeltildiğine bakalım. Bu işlem ``copy_process`` fonksiyonu içerisindeki ``copy_mm`` fonksiyonu tarafından
+yapılmaktadır. Anımsanacağı gibi prosesin tüm sanal bellek alanına ilişkin bilgiler ``task_struct`` içerisindeki ``mm``
+ve ``active_mm`` göstericilerinin gösterdiği yerdeki ``mm_struct`` nesnesinde saklanıyordu:
 
+.. code-block:: c
+
+    struct task_struct {
+        /* ... */
+        struct mm_struct *mm;
+        struct mm_struct *active_mm;
+        /* ... */
+    };
+
+Bu iki göstericinin istisna bazı durumlar dışında aynı nesneyi gösterdiğini anımsayınız.
+
+Prosesin sanal bellek alanına ilişkin bölgelere *VMA* (Virtual Memory Area) dendiğini anımsayınız. Bu *VMA* nesneleri de
+güncel çekirdeklerde *maple ağacı* yoluyla tutuluyordu.
+
+``copy_mm`` fonksiyonunun çağrı zinciri şöyledir:
+
+.. figure:: _static/copy-mm-call-chain.png
+   :width: 80%
+
+``copy_mm`` fonksiyonu güncel çekirdeklerde şöyle yazılmıştır:
+
+.. code-block:: c
+
+    static int copy_mm(u64 clone_flags, struct task_struct *tsk)
+    {
+        struct mm_struct *mm, *oldmm;
+
+        tsk->min_flt = tsk->maj_flt = 0;
+        tsk->nvcsw = tsk->nivcsw = 0;
+    #ifdef CONFIG_DETECT_HUNG_TASK
+        tsk->last_switch_count = tsk->nvcsw + tsk->nivcsw;
+        tsk->last_switch_time = 0;
+    #endif
+
+        tsk->mm = NULL;
+        tsk->active_mm = NULL;
+
+        /*
+         * Are we cloning a kernel thread?
+         *
+         * We need to steal a active VM for that..
+         */
+        oldmm = current->mm;
+        if (!oldmm)
+            return 0;
+
+        if (clone_flags & CLONE_VM) {
+            mmget(oldmm);
+            mm = oldmm;
+        } else {
+            mm = dup_mm(tsk, current->mm);
+            if (!mm)
+                return -ENOMEM;
+        }
+
+        tsk->mm = mm;
+        tsk->active_mm = mm;
+        sched_cache_fork(tsk);
+        return 0;
+    }
+
+Fonksiyonun ``tsk`` parametresi alt ``task_struct`` nesnesini belirtmektedir. Üst ``task_struct`` nesnesinin ``mm``
+göstericisi yerel ``oldmm`` değişkenine atanmıştır:
+
+.. code-block:: c
+
+    oldmm = current->mm;
+
+Sonra ``CLONE_VM`` bayrağına bakılmıştır. Bu bayrak set edilmişse (thread yaratımındaki tipik durum) yeni bir ``mm`` nesnesi 
+yaratılmayacak, alt ``task_struct`` nesnesinin ``mm`` göstericisi üst ``task_struct`` nesnesinin ``mm`` göstericisi ile aynı 
+nesneyi gösterecektir:
+
+.. code-block:: c
+
+    if (clone_flags & CLONE_VM) {
+        mmget(oldmm);
+        mm = oldmm;
+    } else {
+        mm = dup_mm(tsk, current->mm);
+        if (!mm)
+            return -ENOMEM;
+    }
+
+``mmget`` fonksiyonu ``mm_struct`` nesnesindeki sayacı da artırmaktadır. Koddan da görüldüğü gibi ``CLONE_VM`` bayrağı
+set edilmemişse (``if`` deyiminin ``else`` kısmı) ``dup_mm`` fonksiyonuyla içerik kopyalaması (derin kopyalama)
+yapılmaktadır. Daha sonra da ``task_struct`` elemanları güncellenmiştir:
+
+.. code-block:: c
+
+    tsk->mm = mm;
+    tsk->active_mm = mm;
+
+Burada asıl kopyalamayı yapan fonksiyonun ``dup_mm`` olduğuna dikkat ediniz. ``dup_mm`` fonksiyonu kopyalamayı dört
+aşamada yapmaktadır:
