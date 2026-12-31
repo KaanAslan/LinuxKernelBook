@@ -1810,11 +1810,11 @@ eşleme (private mapping) yapıldığı için copy-on-write mekanizması devreye
 Özetle ``dup_task_struct`` fonksiyonu yeni bir ``task_struct`` nesnesini yaratıp alt proses ya da thread için onu
 kullanıma hazır hâle getirmektedir.
 
-Yeni Yaratılan task_struct Nesnesinin Düzeltilmesi
---------------------------------------------------
+Byte Düzeyinde Kopyalanan task_struct Nesnesinin Düzeltilmesi
+-------------------------------------------------------------
 
-``copy_process`` fonksiyonunda ``dup_task_struct`` fonksiyonu ile yeni bir ``task_struct`` nesnesi yaratılıp üst
-``task_struct`` nesnesinden yeni yaratılan ``task_struct`` nesnesine byte byte kopyalama yapıldıktan sonra artık sıra
+``copy_process`` fonksiyonunda ``dup_task_struct`` fonksiyonu ile yeni bir ``task_struct`` nesnesi yaratıldıktan ve üst
+``task_struct`` nesnesinden bu yeni yaratılan ``task_struct`` nesnesine byte düzeyinde kopyalama yapıldıktan sonra artık sıra
 yeni yaratılan ``task_struct`` nesnesinin düzeltilmesine gelmiştir. Daha önce de belirttiğimiz gibi bu düzeltme işlemi
 ``clone`` bayraklarına bakılarak sığ ya da derin biçimde yapılabilmektedir. ``copy_process`` fonksiyonu içerisinde
 ``task_struct`` nesnesinin çeşitli alanlarının düzeltmesi ve duruma göre derin biçimde kopyalanması ``copy_xxx``
@@ -1827,7 +1827,7 @@ fonksiyonları yoluyla gerçekleştirilmektedir:
 Bu ``copy`` fonksiyonlarının bazılarını inceleyelim. (Bazı ``copy`` fonksiyonları henüz görmediğimiz konulara ilişkin
 olduğu için burada onların ayrıntılarına girmeyeceğiz.)
 
-Yetkisel Bilgilerin Düzeltilmesi
+Yetkisel Bilgilerin Kopyalanması
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 Üst task_struct nesnesindeki yetkisel bilgiler yeni yaratılan task_struct nesnesine ``copy_creds`` fonksiyonu tarafından
@@ -1900,7 +1900,7 @@ dikkat ediniz.
 ``copy_creds`` fonksiyonunda ``clone`` bayraklarına da bakılarak işlemi uygulayan ``task_struct`` nesnesindeki
 ``cred`` ve ``real_cred`` göstericileri yeni ``task_struct`` nesnesine kopyalanmaktadır.
 
-files_struct Nesnesinin Düzeltilmesi
+files_struct Nesnesinin Kopyalanması
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 ``copy_files`` fonksiyonu yaratımı yapan ``task_struct`` nesnesindeki açık dosya bilgilerini yeni yaratılan
@@ -2297,6 +2297,9 @@ Sonra üst prosesin dosya betimleyici tablosunun bilgileri alt prosese kopyalanm
 
 ``get_file`` fonksiyonunun dosya nesnesinin sayacını da artırdığını anımsayınız.
 
+fs_struct Nesnesinin Kopyalanması
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 Üst prosesin ``task_struct`` öğelerinin alt prosese kopyalanma işleminin ``copy_process`` fonksiyonundaki ``copy_xxx``
 fonksiyonlarıyla yapıldığını belirtmiştik. Üst prosesin çalışma dizini gibi, kök dizini gibi, umask değeri gibi dosya
 sistemine ilişkin bilgilerin ``task_struct`` yapısındaki ``fs_struct`` türünden ``fs`` gösterici elemanında tutulduğunu
@@ -2331,4 +2334,84 @@ Güncel çekirdeklerdeki ``fs_struct`` yapısını anımsatmak istiyoruz:
 ``fork``/``clone`` işlemi sırasında bu nesnenin üst ``task_struct`` nesnesinden yeni yaratılan ``task_struct`` nesnesine 
 kopyalanması ``copy_process`` fonksiyonundaki ``copy_fs`` fonksiyonu tarafından yapılmaktadır. Güncel çekirdeklerde bu 
 fonksiyon ``kernel/fork.c`` dosyasında şöyle tanımlanmıştır:
+
+.. code-block:: c
+
+    static int copy_fs(u64 clone_flags, struct task_struct *tsk)
+    {
+        struct fs_struct *fs = current->fs;
+
+        if (clone_flags & CLONE_FS) {
+            /* tsk->fs is already what we want */
+            read_seqlock_excl(&fs->seq);
+            /* "users" and "in_exec" locked for check_unsafe_exec() */
+            if (fs->in_exec) {
+                read_sequnlock_excl(&fs->seq);
+                return -EAGAIN;
+            }
+            fs->users++;
+            read_sequnlock_excl(&fs->seq);
+            return 0;
+        }
+        tsk->fs = copy_fs_struct(fs);
+        if (!tsk->fs)
+            return -ENOMEM;
+        return 0;
+    }
+
+Fonksiyonun başında üst ``task_struct`` nesnesinin ``fs_struct`` elemanının adresi ``fs`` değişkenine yerleştirilmiştir.
+Daha sonra düzeltme işlemi ``CLONE_FS`` bayrağına bakılarak yapılmıştır:
+
+.. code-block:: c
+
+    /* ... */
+
+    if (clone_flags & CLONE_FS) {
+        /* tsk->fs is already what we want */
+        read_seqlock_excl(&fs->seq);
+        /* "users" and "in_exec" locked for check_unsafe_exec() */
+        if (fs->in_exec) {
+            read_sequnlock_excl(&fs->seq);
+            return -EAGAIN;
+        }
+        fs->users++;
+        read_sequnlock_excl(&fs->seq);
+        return 0;
+    }
+    tsk->fs = copy_fs_struct(fs);
+
+    /* ... */
+
+Görüldüğü gibi ``CLONE_FS`` bayrağı belirtilmişse yalnızca nesnedeki ``users`` sayacı artırılmıştır. Eğer ``CLONE_FS``
+bayrağı belirtilmemişse ``copy_fs_struct`` fonksiyonu ile yeni bir ``fs_struct`` nesnesi yaratılıp içerik kopyalaması
+yapılmıştır. ``copy_fs_struct`` fonksiyonu da şöyle yazılmıştır:
+
+.. code-block:: c
+
+    struct fs_struct *copy_fs_struct(struct fs_struct *old)
+    {
+        struct fs_struct *fs = kmem_cache_alloc(fs_cachep, GFP_KERNEL);
+
+        /* We don't need to lock fs - think why ;-) */
+        if (fs) {
+            fs->users = 1;
+            fs->in_exec = 0;
+            seqlock_init(&fs->seq);
+            fs->umask = old->umask;
+
+            read_seqlock_excl(&old->seq);
+            fs->root = old->root;
+            path_get(&fs->root);
+            fs->pwd = old->pwd;
+            path_get(&fs->pwd);
+            read_sequnlock_excl(&old->seq);
+        }
+        return fs;
+    }
+
+Burada önce ``fs_struct`` nesnesi dilim önbelleğinden tahsis edilerek içerik kopyalaması yapılmıştır.
+
+Sanal Bellek Alanının Kopyalanması
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 
