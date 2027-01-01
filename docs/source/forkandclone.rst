@@ -2507,3 +2507,397 @@ yapılmaktadır. Daha sonra da ``task_struct`` elemanları güncellenmiştir:
 
 Burada asıl kopyalamayı yapan fonksiyonun ``dup_mm`` olduğuna dikkat ediniz. ``dup_mm`` fonksiyonu kopyalamayı dört
 aşamada yapmaktadır:
+
+1. Bütünsel kopyalama
+2. Düzeltme işlemi
+3. İçerik kopyalaması (derin kopyalama)
+4. Son rötuşlar
+
+Güncel çekirdeklerde bu fonksiyon ``kernel/fork.c`` dosyası içerisinde şöyle yazılmıştır:
+
+.. code-block:: c
+
+    static struct mm_struct *dup_mm(struct task_struct *tsk,
+                                    struct mm_struct *oldmm)
+    {
+        struct mm_struct *mm;
+        int err;
+
+        mm = allocate_mm();
+        if (!mm)
+            goto fail_nomem;
+
+        memcpy(mm, oldmm, sizeof(*mm));
+
+        if (!mm_init(mm, tsk))
+            goto fail_nomem;
+
+        uprobe_start_dup_mmap();
+        err = dup_mmap(mm, oldmm);
+        if (err)
+            goto free_pt;
+        uprobe_end_dup_mmap();
+
+        mm->hiwater_rss = get_mm_rss(mm);
+        mm->hiwater_vm = mm->total_vm;
+
+        if (mm->binfmt && !try_module_get(mm->binfmt->module))
+            goto free_pt;
+
+        return mm;
+
+    free_pt:
+        /* don't put binfmt in mmput, we haven't got module yet */
+        mm->binfmt = NULL;
+        mm_init_owner(mm, NULL);
+        mmput(mm);
+        if (err)
+            uprobe_end_dup_mmap();
+
+    fail_nomem:
+        return NULL;
+    }
+
+Fonksiyon içerisinde önce ``allocate_mm`` fonksiyonu ile ``mm_struct`` için oluşturulmuş dilim önbelleğinden
+``mm_struct`` nesnesi tahsis edilmiştir. Fonksiyonda daha sonra üst prosesin ``mm_struct`` nesnesi yeni tahsis edilen
+nesneye ``memcpy`` fonksiyonuyla kopyalanmıştır:
+
+.. code-block:: c
+
+    memcpy(mm, oldmm, sizeof(*mm));
+
+Düzeltmeler bundan sonra uygulanmaktadır. Fonksiyonda önce ``kernel/fork.c`` dosyasındaki ``mm_init`` fonksiyonunda yeni
+yaratılan ``mm_struct`` nesnesine ilkdeğerleri verilmiştir:
+
+.. code-block:: c
+
+    static struct mm_struct *mm_init(struct mm_struct *mm, struct task_struct *p)
+    {
+        mt_init_flags(&mm->mm_mt, MM_MT_FLAGS);
+        mt_set_external_lock(&mm->mm_mt, &mm->mmap_lock);
+        atomic_set(&mm->mm_users, 1);
+        atomic_set(&mm->mm_count, 1);
+        seqcount_init(&mm->write_protect_seq);
+        mmap_init_lock(mm);
+        INIT_LIST_HEAD(&mm->mmlist);
+        mm_pgtables_bytes_init(mm);
+        mm->map_count = 0;
+        mm->locked_vm = 0;
+        atomic64_set(&mm->pinned_vm, 0);
+        memset(&mm->rss_stat, 0, sizeof(mm->rss_stat));
+        spin_lock_init(&mm->page_table_lock);
+        spin_lock_init(&mm->arg_lock);
+        mm_init_cpumask(mm);
+        mm_init_aio(mm);
+        mm_init_owner(mm, p);
+        mm_pasid_init(mm);
+        RCU_INIT_POINTER(mm->exe_file, NULL);
+        mmu_notifier_subscriptions_init(mm);
+        init_tlb_flush_pending(mm);
+    #if defined(CONFIG_TRANSPARENT_HUGEPAGE) && !defined(CONFIG_SPLIT_PMD_PTLOCKS)
+        mm->pmd_huge_pte = NULL;
+    #endif
+        mm_init_uprobes_state(mm);
+        hugetlb_count_init(mm);
+        futex_mm_init(mm);
+
+        mm_flags_clear_all(mm);
+        if (current->mm) {
+            unsigned long flags = __mm_flags_get_word(current->mm);
+
+            __mm_flags_overwrite_word(mm, mmf_init_legacy_flags(flags));
+            mm->def_flags = current->mm->def_flags & VM_INIT_DEF_MASK;
+        } else {
+            __mm_flags_overwrite_word(mm, coredump_filter);
+            mm->def_flags = 0;
+        }
+
+        if (mm_alloc_pgd(mm))
+            goto fail_mm_init;
+
+        if (mm_alloc_id(mm))
+            goto fail_noid;
+
+        if (init_new_context(p, mm))
+            goto fail_nocontext;
+
+        if (mm_alloc_cid(mm, p))
+            goto fail_cid;
+
+        if (mm_alloc_sched(mm))
+            goto fail_sched;
+
+        if (percpu_counter_init_many(mm->rss_stat, 0, GFP_KERNEL_ACCOUNT,
+                                     NR_MM_COUNTERS))
+            goto fail_pcpu;
+
+        lru_gen_init_mm(mm);
+        return mm;
+
+    fail_pcpu:
+        mm_destroy_sched(mm);
+    fail_sched:
+        mm_destroy_cid(mm);
+    fail_cid:
+        destroy_context(mm);
+    fail_nocontext:
+        mm_free_id(mm);
+    fail_noid:
+        mm_free_pgd(mm);
+    fail_mm_init:
+        free_mm(mm);
+        return NULL;
+    }
+
+Burada maple ağacı gibi asıl kopyalamalar ``dup_mmap`` fonksiyonunda yapılmıştır. Güncel çekirdeklerde bu fonksiyon
+``mm/mmap.c`` dosyası içerisinde şöyle yazılmıştır:
+
+.. code-block:: c
+
+    __latent_entropy int dup_mmap(struct mm_struct *mm, struct mm_struct *oldmm)
+    {
+        struct vm_area_struct *mpnt, *tmp;
+        int retval;
+        unsigned long charge = 0;
+        LIST_HEAD(uf);
+        VMA_ITERATOR(vmi, mm, 0);
+
+        if (mmap_write_lock_killable(oldmm))
+            return -EINTR;
+        flush_cache_dup_mm(oldmm);
+        uprobe_dup_mmap(oldmm, mm);
+        /*
+         * Not linked in yet - no deadlock potential:
+         */
+        mmap_write_lock_nested(mm, SINGLE_DEPTH_NESTING);
+
+        /* No ordering required: file already has been exposed. */
+        dup_mm_exe_file(mm, oldmm);
+
+        mm->total_vm = oldmm->total_vm;
+        mm->data_vm = oldmm->data_vm;
+        mm->exec_vm = oldmm->exec_vm;
+        mm->stack_vm = oldmm->stack_vm;
+
+        /* Use __mt_dup() to efficiently build an identical maple tree. */
+        retval = __mt_dup(&oldmm->mm_mt, &mm->mm_mt, GFP_KERNEL);
+        if (unlikely(retval))
+            goto out;
+
+        mt_clear_in_rcu(vmi.mas.tree);
+        for_each_vma(vmi, mpnt) {
+            struct file *file;
+
+            retval = vma_start_write_killable(mpnt);
+            if (retval < 0)
+                goto loop_out;
+            if (mpnt->vm_flags & VM_DONTCOPY) {
+                retval = vma_iter_clear_gfp(&vmi, mpnt->vm_start,
+                                            mpnt->vm_end, GFP_KERNEL);
+                if (retval)
+                    goto loop_out;
+
+                vm_stat_account(mm, mpnt->vm_flags, -vma_pages(mpnt));
+                continue;
+            }
+            charge = 0;
+            if (mpnt->vm_flags & VM_ACCOUNT) {
+                unsigned long len = vma_pages(mpnt);
+
+                if (security_vm_enough_memory_mm(oldmm, len)) /* sic */
+                    goto fail_nomem;
+                charge = len;
+            }
+
+            tmp = vm_area_dup(mpnt);
+            if (!tmp)
+                goto fail_nomem;
+            retval = vma_dup_policy(mpnt, tmp);
+            if (retval)
+                goto fail_nomem_policy;
+            tmp->vm_mm = mm;
+            retval = dup_userfaultfd(tmp, &uf);
+            if (retval)
+                goto fail_nomem_anon_vma_fork;
+            if (tmp->vm_flags & VM_WIPEONFORK) {
+                /*
+                 * VM_WIPEONFORK gets a clean slate in the child.
+                 * Don't prepare anon_vma until fault since we don't
+                 * copy page for current vma.
+                 */
+                tmp->anon_vma = NULL;
+            } else if (anon_vma_fork(tmp, mpnt))
+                goto fail_nomem_anon_vma_fork;
+            vm_flags_clear(tmp, VM_LOCKED_MASK);
+            /*
+             * Copy/update hugetlb private vma information.
+             */
+            if (is_vm_hugetlb_page(tmp))
+                hugetlb_dup_vma_private(tmp);
+
+            /*
+             * Link the vma into the MT. After using __mt_dup(), memory
+             * allocation is not necessary here, so it cannot fail.
+             */
+            vma_iter_bulk_store(&vmi, tmp);
+
+            mm->map_count++;
+
+            if (tmp->vm_ops && tmp->vm_ops->open)
+                tmp->vm_ops->open(tmp);
+
+            file = tmp->vm_file;
+            if (file) {
+                struct address_space *mapping = file->f_mapping;
+
+                get_file(file);
+                i_mmap_lock_write(mapping);
+                if (vma_is_shared_maywrite(tmp))
+                    mapping_allow_writable(mapping);
+                flush_dcache_mmap_lock(mapping);
+                /* insert tmp into the share list, just after mpnt */
+                vma_interval_tree_insert_after(tmp, mpnt,
+                                               &mapping->i_mmap);
+                flush_dcache_mmap_unlock(mapping);
+                i_mmap_unlock_write(mapping);
+            }
+
+            if (!(tmp->vm_flags & VM_WIPEONFORK))
+                retval = copy_page_range(tmp, mpnt);
+
+            if (retval) {
+                mpnt = vma_next(&vmi);
+                goto loop_out;
+            }
+        }
+        /* a new mm has just been created */
+        retval = arch_dup_mmap(oldmm, mm);
+    loop_out:
+        vma_iter_free(&vmi);
+        if (!retval) {
+            mt_set_in_rcu(vmi.mas.tree);
+            ksm_fork(mm, oldmm);
+            khugepaged_fork(mm, oldmm);
+        } else {
+            unsigned long end;
+
+            /*
+             * The entire maple tree has already been duplicated, but
+             * replacing the vmas failed at mpnt (which could be NULL if
+             * all were allocated but the last vma was not fully set up).
+             * Use the start address of the failure point to clean up the
+             * partially initialized tree.
+             */
+            if (!mm->map_count) {
+                /* zero vmas were written to the new tree. */
+                end = 0;
+            } else if (mpnt) {
+                /* partial tree failure */
+                end = mpnt->vm_start;
+            } else {
+                /* All vmas were written to the new tree */
+                end = ULONG_MAX;
+            }
+
+            /* Hide mm from oom killer because the memory is being freed */
+            mm_flags_set(MMF_OOM_SKIP, mm);
+            if (end) {
+                vma_iter_set(&vmi, 0);
+                tmp = vma_next(&vmi);
+                UNMAP_STATE(unmap, &vmi, /* first = */ tmp,
+                            /* vma_start = */ 0, /* vma_end = */ end,
+                            /* prev = */ NULL, /* next = */ NULL);
+
+                /*
+                 * Don't iterate over vmas beyond the failure point for
+                 * both unmap_vma() and free_pgtables().
+                 */
+                unmap.tree_end = end;
+                flush_cache_mm(mm);
+                unmap_region(&unmap);
+                charge = tear_down_vmas(mm, &vmi, tmp, end);
+                vm_unacct_memory(charge);
+            }
+            __mt_destroy(&mm->mm_mt);
+            /*
+             * The mm_struct is going to exit, but the locks will be dropped
+             * first.  Set the mm_struct as unstable is advisable as it is
+             * not fully initialised.
+             */
+            mm_flags_set(MMF_UNSTABLE, mm);
+        }
+    out:
+        mmap_write_unlock(mm);
+        flush_tlb_mm(oldmm);
+        mmap_write_unlock(oldmm);
+        if (!retval)
+            dup_userfaultfd_complete(&uf);
+        else
+            dup_userfaultfd_fail(&uf);
+        return retval;
+
+    fail_nomem_anon_vma_fork:
+        mpol_put(vma_policy(tmp));
+    fail_nomem_policy:
+        vm_area_free(tmp);
+    fail_nomem:
+        retval = -ENOMEM;
+        vm_unacct_memory(charge);
+        goto loop_out;
+    }
+
+Fonksiyon oldukça uzundur. Fonksiyonda önce *VMA*'ların temel bilgileri alt ``task_struct`` nesnesine kopyalanmıştır:
+
+.. code-block:: c
+
+    /* ... */
+    mm->total_vm = oldmm->total_vm;
+    mm->data_vm = oldmm->data_vm;
+    mm->exec_vm = oldmm->exec_vm;
+    mm->stack_vm = oldmm->stack_vm;
+    /* ... */
+
+Üst ``task_struct`` nesnesinin maple ağacı alt ``task_struct`` nesnesine ``__mt_dup`` fonksiyonunda kopyalanmıştır. Bu
+fonksiyon üst ``task_struct`` nesnesinin maple ağacının her düğümünü alt ``task_struct`` nesnesinde oluşturmaktadır.
+Ancak yaprak düğümlerin gösterdiği *VMA* nesnelerinin kopyalarını çıkartmamaktadır. *VMA* nesnelerinin kopyaları
+aşağıdaki döngü içerisinde yapılmaktadır:
+
+.. code-block:: c
+
+    for_each_vma(vmi, mpnt) {
+        /* ... */
+    }
+
+Sonuç olarak eğer ``CLONE_VM`` bayrağı girilmemişse yeni yaratılan alt ``task_struct`` nesnesinin maple ağacı üst
+``task_struct`` nesnesinin maple ağacı ile derin kopyalama yoluyla hemen hemen aynı (ama tamamen olmayabilir) duruma
+getirilmektedir. Burada istisnai bir noktaya dikkatinizi çekmek istiyoruz. Çekirdek bazı *VMA*'ları ``VM_DONTCOPY``
+biçiminde işaretlemekte ve bu biçimde işaretlenmiş olan *VMA*'ları alt ``task_struct`` nesnesine kopyalamamaktadır.
+
+``copy_mm`` fonksiyonu sonrasında üst ve alt ``task_struct`` nesnelerinin belirttiği sanal bellek alanlarının ne hâle
+geldiğini aşağıdaki şekille gösterebiliriz:
+
+.. figure:: _static/fork-address-space-comparison.png
+   :align: center
+   :width: 70%
+
+Burada bir noktaya dikkat ediniz. ``fork`` işlemini genellikle ``exec`` işlemi izlemektedir. ``exec`` işlemi sırasında
+da prosesin bütün sanal bellek alanı ortadan kaldırılmaktadır. Bugün UNIX türevi sistemlerinin çekirdek tasarımcıları
+buradaki zaman kaybını önemli bulmamaktadır. Pek çok prosesin sanal bellek alanında çok fazla *VMA* yoktur. Dolayısıyla
+kopyalama da önemli bir zaman kaybına yol açmamaktadır. Ancak anımsanacağı gibi POSIX standartlarından kaldırılmış olsa
+da prosesin sanal bellek alanını kopyalamayan (hemen ``exec`` yapılma garantisi verildiği için) ``vfork`` isminde bir
+``fork`` fonksiyonu da vardır. Linux bu sistem fonksiyonunu hâlen desteklemektedir. ``vfork`` sistem fonksiyonu
+``kernel_clone`` fonksiyonunu şöyle çağırmaktadır:
+
+.. code-block:: c
+
+    SYSCALL_DEFINE0(vfork)
+    {
+        struct kernel_clone_args args = {
+            .flags = CLONE_VFORK | CLONE_VM,
+            .exit_signal = SIGCHLD,
+        };
+
+        return kernel_clone(&args);
+    }
+
+Görüldüğü gibi burada ``CLONE_VM`` belirtilmiştir yani üst prosesin sanal bellek alanı alt prosese kopyalanmamaktadır.
