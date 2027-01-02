@@ -609,7 +609,7 @@ ile test edebilirsiniz.
 
 Çekirdekteki ``__get_free_pages`` fonksiyonu ``alloc_pages`` gibi sayfa tahsisatı yapmakla birlikte bize ``page``
 nesnesinin adresini değil doğrudan tahsis edilen fiziksel sayfanın sanal bellek adresini vermektedir. (Çekirdek
-alanındaki fiziksel sayfaların ardışıl biçimde sanal adrese haritalandığını anımsayınız.) ``__get_free_pages``
+alanındaki fiziksel sayfaların ardışıl biçimde sanal adrese eşlendiğini anımsayınız.) ``__get_free_pages``
 aslında ``include/linux/gfp.h`` dosyasında bir makro olarak yazılmıştır. Biz burada anlatımı kolaylaştırmak için
 ona fonksiyon diyeceğiz. Fonksiyonun parametrik yapısı şöyledir:
 
@@ -2509,7 +2509,7 @@ karşılanmak zorunda değildir. (Düğümler arasında *fallback* işleminin en
 ``alloc_pages`` gibi sayfa tahsisat fonksiyonlarında ``__GFP_THISNODE`` özel bayrağı
 kullanılabilmektedir.)
 
-``vmalloc_user`` fonksiyonu kullanıcı alanına haritalanabilen (map edilebilen) tahsisatlar
+``vmalloc_user`` fonksiyonu kullanıcı alanına eşlenebilen (map edilebilen) tahsisatlar
 yapmaktadır. Bu konuyu ileride ele alacağız.
 
 Yukarıda da belirttiğimiz gibi ``vmalloc`` ailesi fonksiyonlar arka planda ikiz blok tahsisat

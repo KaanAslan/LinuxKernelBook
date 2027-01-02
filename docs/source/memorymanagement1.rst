@@ -120,7 +120,7 @@ biçiminde numaralandırılmaktadır:
 
 .. image:: _static/physical-address-page-number-table.png
    :align: center
-   :width: 45%
+   :width: 40%
 
 32 bit bir sistemde sayfa büyüklükleri 4K olduğunda toplam 2³² ÷ 2¹² = 2²⁰ = 1.048.576 = 1048576 sayfanın
 bulunduğuna dikkat ediniz.
@@ -623,7 +623,7 @@ fonksiyonları çağrıldığında sayfa tablosu değiştirilmemektedir. Bir sis
 modu kullanıcı modundan (*user mode*) çekirdek moduna (*kernel mode*) geçirilir ve sistem fonksiyonuna dallanılır. O
 halde işletim sisteminin kodlarının da her proses tarafından erişilebilir bir yerde bulundurulması gerekmektedir.
 İşte Linux sistemlerinde (Windows sistemlerinde de benzer) işletim sistemi sanal adres alanının belli bir yerine
-haritalanmıştır. 32 bit Linux sistemlerinde bir prosesin sanal bellek alanı şöyledir:
+eşlenmiştir. 32 bit Linux sistemlerinde bir prosesin sanal bellek alanı şöyledir:
 
 .. image:: _static/user-kernel-address-space.png
    :align: center
@@ -632,7 +632,7 @@ haritalanmıştır. 32 bit Linux sistemlerinde bir prosesin sanal bellek alanı 
 
 Buradan da görüldüğü gibi 32 bit Linux sistemlerinde kullanıcı alanı (yani prosesin sanal bellekte kapladığı maksimum
 alan) 3 GB, çekirdek alanı da 1 GB'dir. Her proseste çekirdek alanı o prosesin sanal belleğinin aynı yerine
-(``0xC0000000``'dan itibaren) haritalanmıştır. Sayfa tablolarının çok kademeli olması bu haritalama işlemini
+(``0xC0000000``'dan itibaren) eşlenmiştir. Sayfa tablolarının çok kademeli olması bu eşleme işlemini
 kolaylaştırmaktadır. Buradaki alanların içeriklerini biraz daha ayrıntılandırabiliriz (şeklin uzamaması için içeriklerini
 İngilizce yazıyoruz):
 
@@ -652,7 +652,7 @@ sanal adreslerin 48 bit olduğunu ve sanal adreslerin yüksek anlamlı 16 bitini
 olduğunu anımsayınız. 64 bit Linux sistemlerinde kullanıcı alanı 128 TB ve çekirdek alanı da 128 TB'dir. Bugün için
 bu büyüklük oldukça yeterlidir. Bellekte 128 TB yer kaplayabilecek programlar yok denilecek kadar azdır. Kullanıcı
 alanının sanal bellek alanının düşük adresinde, çekirdek alanının da yüksekte bulunduğuna dikkat ediniz. Yine her
-proseste çekirdek alanı aynı yere haritalanmıştır. Buradaki şekli biraz daha ayrıntılı biçimde aşağıdaki gibi de
+proseste çekirdek alanı aynı yere eşlenmiştir. Buradaki şekli biraz daha ayrıntılı biçimde aşağıdaki gibi de
 çizebiliriz (şeklin uzamaması için içeriklerini İngilizce yazıyoruz):
 
 .. image:: _static/process-virtual-address-space-64bit.png
@@ -1706,7 +1706,7 @@ yoktur.
 ====================================================
 
 Şimdi de çekirdeğin fiziksel belleğe nasıl eriştiği üzerinde duralım. Bu konuya Linux çekirdek terminolojisinde
-*doğrudan haritalama* (*kernel direct mapping*) de denilmektedir. Anımsanacağı gibi proseslerin sayfa tablolarında
+*doğrudan eşleme* (*kernel direct mapping*) de denilmektedir. Anımsanacağı gibi proseslerin sayfa tablolarında
 çekirdeğe ilişkin alanlar aynıdır ve prosesler arası geçiş olsa bile çekirdek her zaman sanal belleğin aynı
 yerindedir. Örneğin 32 bit Linux sistemlerinde sayfa tablolarının aşağıdakine benzediğini belirtmiştik (aslında bu
 sistemlerde sayfa tabloları iki kademelidir, ancak biz algısal kolaylık sağlamak amacıyla sanki bunu tek
@@ -1727,7 +1727,7 @@ kademeliymiş gibi gösteriyoruz):
 Peki çekirdek (ya da aygıt sürücüler) belli bir fiziksel adrese erişmek isterse bunu nasıl yapabiliyor? Çünkü
 çekirdek kodları da yine aynı sayfa tablosunu kullanmaktadır. Yani çekirdek kodları da sayfa tablosu
 dönüştürmesiyle fiziksel belleğe erişmektedir. İşte Linux çekirdeğinde sayfa tablosunun çekirdek alanı fiziksel
-belleğin başından itibaren haritalanmıştır (map edilmiştir). Örneğin 32 bit bir sistemde sayfa tablosunda çekirdek
+belleğin başından itibaren eşlenmiştir (map edilmiştir). Örneğin 32 bit bir sistemde sayfa tablosunda çekirdek
 alanının ilk sayfası 0 numaralı fiziksel sayfaya, ikinci sayfası 1 numaralı fiziksel sayfaya, üçüncü sayfası 2
 numaralı fiziksel sayfaya ve diğer sayfaları da bu biçimde fiziksel belleğin diğer sayfalarına referans
 etmektedir. Başka bir deyişle örneğin 32 bit Linux sistemlerinde biz çekirdek modunda ``0xC0000000`` sanal
@@ -1747,19 +1747,19 @@ düşünebilirsiniz:
 32 Bit Sİstemlerde HIGHMEM Alanına Erişim
 -----------------------------------------
     
-32 bit Linux sistemlerinde *doğrudan haritalama (direct mapping)* konusunda bir sorun vardır. Sayfa
+32 bit Linux sistemlerinde *doğrudan eşleme (direct mapping)* konusunda bir sorun vardır. Sayfa
 tablosunda çekirdek alanı için 1 GB yer kaldığına göre ancak bu yolla olsa olsa fiziksel belleğin ilk 1 GB'sine
 doğrudan erişilebilmektedir. Aslında durum tam böyle de değildir. 32 bit Linux çekirdeklerinde sayfa tablosunun
-çekirdek kısmının hepsi değil yalnızca ilk 896 MB'lik kısmı doğrudan haritalama için kullanılmaktadır. Çünkü
+çekirdek kısmının hepsi değil yalnızca ilk 896 MB'lik kısmı doğrudan eşleme için kullanılmaktadır. Çünkü
 32 bit Linux çekirdekleri geri kalan 128 MB'lik alanı başka yerlere erişmek için yani başka amaçlarla
 kullanmaktadır:
 
 .. image:: /_static/32bit-linux-kernel-direct-map.png
-   :alt: 32 bit Linux sisteminde kullanıcı ve çekirdek alanının doğrudan haritalama ile fiziksel belleğe erişimi
+   :alt: 32 bit Linux sisteminde kullanıcı ve çekirdek alanının doğrudan eşleme ile fiziksel belleğe erişimi
    :align: center
    :width: 65%
 
-32 bit Linux sistemlerinde doğrudan haritalamada sanal adres ile fiziksel adres dönüştürmesi şöyle yapılmaktadır:
+32 bit Linux sistemlerinde doğrudan eşlemede sanal adres ile fiziksel adres dönüştürmesi şöyle yapılmaktadır:
 
 .. code-block:: none
 
@@ -1770,14 +1770,14 @@ kullanmaktadır:
 fiziksel bellekteki ilk 896 MB'nin yukarısına *HIGHMEM* denilmektedir. NUMA düğümleri içerisinde (UMA sistemleri
 tek NUMA düğümü varmış gibi ele alınıyordu) ``ZONE_HIGHMEM`` isimli bir bölgenin de var olduğunu anımsayınız.
 Bu bölge yalnızca 32 bit Linux sistemlerinde bulunmaktadır. İzleyen paragraflarda göreceğimiz gibi 64 bit Linux
-sistemlerinde fiziksel belleğin her yeri zaten doğrudan haritalanabilmektedir.
+sistemlerinde fiziksel belleğin her yeri zaten doğrudan eşlenebilmektedir.
 
 Peki 32 bit Linux sistemlerinde çekirdek ya da aygıt sürücüler *HIGHMEM* fiziksel bellek alanına nasıl
 erişmektedir? İşte bu erişim ancak çekirdeğin sayfa tablosunun belli kısmını belli kısımlarını (buraya *pkmap alanı* 
 ve *fixmap alanı* denilmektedir) geçici biçimde değiştirmesiyle sağlanabilmektedir.
 
 .. image:: /_static/32bit-physmem-virtmem-map.png
-   :alt: 32 bit Linux sisteminde fiziksel RAM ile çekirdek sanal bellek alanının haritalanması
+   :alt: 32 bit Linux sisteminde fiziksel RAM ile çekirdek sanal bellek alanının eşlenmesi
    :align: center
    :width: 80%
 
@@ -1788,7 +1788,7 @@ Geçici eşleştirme için ``kmap``, ``kmap_atomic`` ve ``kmap_local_page`` fonk
 sayfa tablosunun *pkmap* ya da *fixmap* alanını geçici olarak değiştirmektedir. 
 
 .. image:: /_static/kernel_virtual_memory_layout.png
-   :alt: 32 bit Linux sisteminde fiziksel RAM ile çekirdek sanal bellek alanının haritalanması
+   :alt: 32 bit Linux sisteminde fiziksel RAM ile çekirdek sanal bellek alanının eşlenmesi
    :align: center
    :width: 50%
 
@@ -1845,7 +1845,7 @@ paylaştır, gerekirse beklet" biçiminde tasarlanmıştı. Oysa ``kmap_local_pa
 çıkar, bekleme diye bir kavram kalmasın" biçiminde tasarlanmıştır. Bu tasarım hem daha hızlıdır hem her
 bağlamdan çağrılabilir.
 
-Bu fonksiyonlarla oluşturulan geçici haritalama aşağıdaki fonksiyonlarla kaldırılabilmektedir:
+Bu fonksiyonlarla oluşturulan geçici eşleme aşağıdaki fonksiyonlarla kaldırılabilmektedir:
 
 .. code-block:: c
 
@@ -1896,22 +1896,22 @@ sayfanın doğrudan sanal bellek adresini döndürecek biçime getirilmektedir. 
        return page_address(page);
    }
 
-Bir kez daha vurgulamak istiyoruz: Burada açıkladığımız HIGHMEM sorunu ve geçici haritalama yalnızca 32 bit Linux
+Bir kez daha vurgulamak istiyoruz: Burada açıkladığımız HIGHMEM sorunu ve geçici eşleme yalnızca 32 bit Linux
 sistemlerinde söz konusudur. 64 bit Linux sistemlerinde zaten sayfa tablosunun çekirdek alanındaki kısmı tüm
-fiziksel belleği haritalayabilmektedir. Dolayısıyla ``ZONE_HIGHMEM`` de yalnızca 32 bit sistemlerde bulunan bir
+fiziksel belleği eşleyebilmektedir. Dolayısıyla ``ZONE_HIGHMEM`` de yalnızca 32 bit sistemlerde bulunan bir
 bölgedir. 64 bit Linux sistemlerinde proseslerin ve çekirdeğin sanal bellek alanı 128 TB olsa da bu sistemler
 şimdilik ancak 64 TB'lik fiziksel belleği kullanabilmektedir. 128 TB'lik çekirdek alanının sayfa tablosunda
-64 TB'lik fiziksel bellek zaten doğrudan haritalanabilmektedir:
+64 TB'lik fiziksel bellek zaten doğrudan eşlenebilmektedir:
 
 .. image:: /_static/32bit-linux-virtual-memory.png
    :alt: 64 bit Linux sisteminde sanal adres alanının kullanıcı, non-canonical delik ve çekirdek bölümleri
    :align: center
    :width: 70%
 
-Doğrudan Haritalanan Fiziksel Belleğe Erişim Makroları ve Fonksiyonları
------------------------------------------------------------------------
+Doğrudan Eşlenen Fiziksel Belleğe Erişim Makroları ve Fonksiyonları
+-------------------------------------------------------------------
 
-Linux çekirdeklerinde doğrudan haritalanan bölge için sanal adres ve fiziksel adres dönüştürmelerini
+Linux çekirdeklerinde doğrudan eşlenen bölge için sanal adres ve fiziksel adres dönüştürmelerini
 yapan ``__pa`` ve ``__va`` makroları bulundurulmuştur. Bu makrolar şöyle yazılmıştır:
 
 .. code-block:: c

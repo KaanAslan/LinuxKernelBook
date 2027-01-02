@@ -2986,14 +2986,27 @@ durumda sanal bellek mekanizması devreye girer, duruma göre sayfa diskten RAM'
 durumda aslında sayfa tablosu girişinde ilgili sayfanın takas alanındaki yeri tutulmaktadır. Çekirdek de doğrudan
 sayfayı takas alanından alıp yükler ve sayfa tablosu girişini düzeltir (4. Durum). Eğer erişilmek istenen sanal adrese
 ilişkin *VMA* varsa ve bu *VMA* yazmaya izin veriyorsa, ancak sayfa tablosu girişindeki ``R/W`` biti ``0`` ise (yani
-sayfa *read-only* ise) bu durumda çekirdek *copy-on-write* mekanizmasını devreye sokmaktadır. Anımsanacağı gibi sayfa
-hatası oluştuğunda takas alanı devreye giriyorsa buna *büyük sayfa hatası (major page fault)*, girmiyorsa buna
-*küçük sayfa hatası (minor page fault)* denilmektedir. Aşağıda büyük ve küçük sayfa hatalarının özelliklerini bir tablo
-biçiminde veriyoruz:
+sayfa *read-only* ise) bu durumda çekirdek *copy-on-write* mekanizmasını devreye sokmaktadır. 
+
+İşletim sistemleri terminolojisinde sayfa hataları takas alanına başvurulup başvurulmadığına göre iki gruba
+ayrılmaktadır:
+
+| **1.** Büyük sayfalama hataları (major page faults)
+| **2.** Küçük sayfalama hataları (minor page faults)
+
+Eğer bir sayfa hatası oluştuğunda çekirdek diskten sayfayı fiziksel RAM'e yüklüyorsa yani bir takas alanı işlemi
+yapılıyorsa bu büyük sayfa hatasıdır. Ancak sayfa zaten fiziksel bellekte ise yalnızca sayfa tablosunda düzeltmeler
+yapılıyorsa bu küçük sayfa hatasıdır. Örneğin ``fork`` sonrasında *copy-on-write* mekanizması için oluşan sayfa hatası
+küçük sayfa hatasıdır. Çünkü bu sayfa hatasında diske hiç başvurulmadan fiziksel bellek üzerinde işlem yapılmaktadır.
+Burada büyük sayfa hatasının ele alınması sürecinin daha çok zaman aldığına dikkat ediniz.
 
 .. figure:: _static/minor-major-fault-table.png
    :align: center
    :width: 65%
+
+fork İşlemi Sırasında Üst Prosesin Sayfa Tablosunun Alt Prosese Kopyalanması
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
 
 
 

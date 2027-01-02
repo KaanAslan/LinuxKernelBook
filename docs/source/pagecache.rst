@@ -291,8 +291,8 @@ dönüp ona ilişkin ``inode`` nesnesine erişilmesi gerekebilmektedir. Yapını
 ``address_space`` nesnesinin sahibi olan ``inode`` nesnesini göstermektedir. Yapının içerisinde bazı
 senkronizasyon nesnelerini görüyorsunuz. Bunlar dosyanın önbellek işlemlerinde eşzamanlı erişimlerde
 koruma sağlamak için kullanılmaktadır. Yapının ``flags`` elemanında işleyiş sırasında kullanılan bazı
-bayraklar tutulmaktadır. Yapının ``i_mmap`` elemanı bellek tabanlı dosyalarda ve genel olarak bellek
-haritalama (memory mapping) işlemlerinde kullanılmaktadır. Yapının ``a_ops`` elemanı çokbiçimli
+bayraklar tutulmaktadır. Yapının ``i_mmap`` elemanı bellek eşlemli dosyalarda ve genel olarak bellek
+eşleme (memory mapping) işlemlerinde kullanılmaktadır. Yapının ``a_ops`` elemanı çokbiçimli
 davranış için kullanılan fonksiyon göstericilerinden oluşan bir yapı nesnesinin adresini
 tutmaktadır. Biz bu konuları ayrı bir paragrafta ele alacağız. Aşağıdaki tabloda yapı elemanlarının
 işlevlerini özet olarak veriyoruz:
@@ -354,7 +354,7 @@ Sayfa Önbelleğinde Büyük Blokların Saklanması
 
 Sayfa önbelleğinde saklanan önbellek blokları genellikle sayfa büyüklüğündedir. Yani genellikle bir
 dosyanın çeşitli kısımlarının birer sayfalık (tipik olarak 4K'lık) bölümleri önbelleğe alınmaktadır.
-Ancak bazı durumlarda ilgili dosyanın (genellikle bellek haritalama işlemlerinde karşımıza çıkmaktadır)
+Ancak bazı durumlarda ilgili dosyanın (genellikle bellek eşleme işlemlerinde karşımıza çıkmaktadır)
 daha büyük kısımları da önbelleğe alınabilmektedir. Biz bir dosyanın 4K'lık değil de 64K'lık
 kısımlarının önbelleğe alınacağını düşünelim. Bu durumda organizasyon nasıl olacaktır? İşte sayfa
 önbelleğindeki bir sayfadan büyük bloklara "bileşik sayfa (compound page)" denilmektedir. Örneğin
