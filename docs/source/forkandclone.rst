@@ -3007,7 +3007,29 @@ Burada büyük sayfa hatasının ele alınması sürecinin daha çok zaman aldı
 fork İşlemi Sırasında Üst Prosesin Sayfa Tablosunun Alt Prosese Kopyalanması
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
+``fork`` işlemi ile yeni yaratılan alt proses için de bir sayfa tablosunun oluşturulması gerektiğini belirtmiştik. Peki
+alt proses için oluşturulan sayfa tablosunun başlangıçtaki durumu ne olacaktır? İşte çekirdek üst prosesin sayfa tablosu
+içeriğini alt prosesin sayfa tablosuna kopyalamaktadır. Ancak bu kopyalama tamamen değil belli bir sistematikle
+yapılmaktadır. Yani bu kopyalamada üst prosesin sayfa tablosunun içeriği alt prosese bire bir kopyalanmamakta ancak
+büyük ölçüde kopyalanmaktadır. Bu kopyalamanın ayrıntılarını izleyen paragrafta ele alacağız.
 
+``fork`` işlemi sonrasında üst prosesin sayfa tablosunun büyük ölçüde alt prosese kopyalandığını düşünelim. Bu durumda
+üst prosesle alt proses aynı sanal adreslerle aynı fiziksel sayfalara erişir duruma gelir. Bunlardan biri o sayfaya
+yazma yaparsa diğeri bu yazılanı görür bu da ``fork`` semantiğine aykırıdır. Çünkü ``fork`` işlemi ile üst ve
+alt prosesin bellek alanları tamamen ayrışmalıdır. ``fork`` sonrasında üst ve alt proseslerin aynı sayfa tablosu
+girişlerinin aynı fiziksel sayfayı göstermesi durumunu şekilsel olarak şöyle gösterebiliriz:
 
+.. figure:: _static/fork-shared-pte.png
+   :align: center
+   :width: 65%
 
+Örnek şekilden de gördüğünüz gibi artık bu fiziksel sayfaya iki farklı sayfa tablosu girişinden referans edildiği için
+bu fiziksel sayfaya karşı gelen ``page`` nesnesinin ``_mapcount`` elemanı ``2`` olmuştur.
+
+İşte çekirdek üst prosesin sayfa tablosunu alt prosese kopyalarken (bu sürecin ayrıntıları var) ``R/W = 1`` olan yani
+yazılabilir sayfaların sayfa tablosu girişlerini ``R/W = 0`` yapar (yani *read-only* hâle getirir):
+
+.. figure:: _static/fork-cow-readonly-pte.png
+   :align: center
+   :width: 65%
 
