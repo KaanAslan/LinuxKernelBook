@@ -62,7 +62,7 @@ ilişkin temel bilgilere ve becerilere sahip olduğu varsayılmaktadır.
    pagereclaim
    processvirtulmemory
    forkandclone
+   execs
    bibliography 
-  
 
-   
+  
