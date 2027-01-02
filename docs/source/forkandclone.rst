@@ -3033,3 +3033,215 @@ yazılabilir sayfaların sayfa tablosu girişlerini ``R/W = 0`` yapar (yani *rea
    :align: center
    :width: 65%
 
+Şimdi artık üst ya da alt proses bu sayfaya yazma yapmaya çalıştığında *sayfa hatası (page fault)* oluşacaktır. Oluşan
+durum yukarıdaki tablodaki 5. Durum'dur. İşte çekirdek burada *copy-on-write* mekanizmasını devreye sokmaktadır. Sayfa
+hatası oluştuğunda çekirdek yazma yapan proses için fiziksel sayfanın bir kopyasını oluşturur ve yazma yapan prosesin
+sayfa tablosu girişinin artık bu yeni kopyayı göstermesini sağlar. Dolayısıyla yazma işlemi de bu yeni kopyaya yapılır.
+Takas alanının devreye sokulmadığı bu tür sayfa hatalarına *küçük sayfa hataları (minor page faults)* dendiğini
+anımsayınız. Örneğin ``fork`` işlemi sonrasında sayfaya yazma işlemini ilk olarak alt proses yapmış olsun. Artık şöyle
+bir durum oluşacaktır:
+
+.. figure:: _static/cow-after-write.png
+   :align: center
+   :width: 65%
+
+Burada bazı noktalara dikkatinizi çekmek istiyoruz. Bu işlemden sonra fiziksel sayfaların ``_mapcount`` sayaçlarının
+``1``'e düştüğüne dikkat ediniz. Ayrıca yazmayı yapan alt proseste artık ilgili sayfa tablosu girişi ``RW`` durumuna
+getirilmiştir. Ancak üst prosesteki giriş hâlâ ``RO`` biçimindedir. Bu durumda üst proses bu sayfaya yazma yapmaya
+çalıştığında yine *sayfa hatası (page fault)* oluşacaktır. Tabii çekirdek yine sayfa hatasının nedenini araştıracak ve
+bu sayfanın *VMA*'sının yazmaya izin verdiğini anlayacaktır. Fakat artık ``_mapcount`` değeri ``1`` olduğu için çekirdek
+bu durumun *copy-on-write* sonrası oluşan istisna durum olduğunu anlayacak ve sayfa tablosu girişinin ``RO`` bitini
+``RW`` hâline getirip yazmanın yapılmasını sağlayacaktır.
+
+Görüldüğü gibi *copy-on-write* mekanizması sayesinde başlangıçta üst proses ile alt proses aynı fiziksel sayfaları
+gösteriyor durumda olur. Ayrıştırma işlemi yalnızca sayfaya yazma yapıldığında gerçekleştirilmektedir.
+
+Şimdi de üst prosesin sayfa tablosunun alt prosesin sayfa tablosuna kopyalanma sürecinin bazı ayrıntıları üzerinde
+duralım. ``fork``/``clone`` işleminde (``CLONE_VM`` bayrağının belirtilmediği durumda) alt proses için sayfa tablosunun
+tahsisatı ``mm_init`` fonksiyonunun çağırdığı ``mm_alloc_pgd`` fonksiyonu tarafından çağrılan ``pgd_alloc`` fonksiyonu
+içerisinde yapılmaktadır. Bu fonksiyonda sayfa tablosunun PGD'si (Page Global Directory) yaratılmaktadır. Üst prosesin
+sayfa tablosunun alt prosesin sayfa tablosuna kopyalanması ise ``dup_mmap`` fonksiyonunun içerisinde *VMA*'lar
+dolaşılarak her *VMA* için çağrılan ``copy_page_range`` fonksiyonu tarafından yapılmaktadır:
+
+.. figure:: _static/page-table-copy-call-chain.png
+   :width: 80%
+
+Tüm proseslerin sayfa tablolarının çekirdek alanına ilişkin kısımlarının aynı olduğunu anımsayınız. (Bu konuda yeni
+çekirdeklerde konfigürasyona bağlı bazı ayrıntılar da söz konusudur.) İşte ``pgd_alloc`` fonksiyonu aynı zamanda bu
+çekirdek alanını da yeni yaratılan sayfa tablosuna (PGD tablosuna) kopyalamaktadır. Yani akış ``pgd_alloc`` fonksiyonunu
+bitirdikten sonra artık sayfa tablosunun kullanıcı alanı boş, ancak çekirdek alanı dolu durumdadır. Bunu şekilsel olarak
+şöyle gösterebiliriz:
+
+.. figure:: _static/child-pgd-layout.png
+   :align: center
+   :width: 40%
+
+Bu şekil 64 bit sistemdeki 4K sayfalama dikkate alınarak oluşturulmuştur. 64 bit sistemlerdeki sayfa tablosu girişleri 8
+byte olduğundan PGD için ayrılan 4K'lık sayfa içerisinde 512 giriş vardır. Bu 512 girişin yüksek anlamlı yarısı
+çekirdeğe eşlenmektedir.
+
+Burada bir noktayı vurgulamak istiyoruz. Üst prosesin sayfa tablosunun alt prosesin sayfa tablosuna kopyalanması
+*VMA*'lar dolaşılarak *VMA* temelinde yapılmaktadır. ``copy_page_range`` fonksiyonu belli bir *VMA* için kopyalamayı
+yapmaktadır. Peki ``copy_page_range`` çağrı zinciri ile üst prosesin *VMA*'sına ilişkin sayfa tablosu girişleri alt
+prosesin sayfa tablosu girişlerine nasıl kopyalanmaktadır? ``copy_page_range`` fonksiyonu güncel çekirdeklerde şöyle
+yazılmıştır:
+
+.. code-block:: c
+
+    int copy_page_range(struct vm_area_struct *dst_vma, struct vm_area_struct *src_vma)
+    {
+        pgd_t *src_pgd, *dst_pgd;
+        unsigned long addr = src_vma->vm_start;
+        unsigned long end = src_vma->vm_end;
+        struct mm_struct *dst_mm = dst_vma->vm_mm;
+        struct mm_struct *src_mm = src_vma->vm_mm;
+        struct mmu_notifier_range range;
+        unsigned long next;
+        bool is_cow;
+        int ret;
+
+        if (!vma_needs_copy(dst_vma, src_vma))
+            return 0;
+
+        if (is_vm_hugetlb_page(src_vma))
+            return copy_hugetlb_page_range(dst_mm, src_mm, dst_vma, src_vma);
+
+        /*
+         * We need to invalidate the secondary MMU mappings only when
+         * there could be a permission downgrade on the ptes of the
+         * parent mm. And a permission downgrade will only happen if
+         * is_cow_mapping() returns true.
+         */
+        is_cow = is_cow_mapping(src_vma->vm_flags);
+
+        if (is_cow) {
+            mmu_notifier_range_init(&range, MMU_NOTIFY_PROTECTION_PAGE,
+                                    0, src_mm, addr, end);
+            mmu_notifier_invalidate_range_start(&range);
+            /*
+             * Disabling preemption is not needed for the write side, as
+             * the read side doesn't spin, but goes to the mmap_lock.
+             *
+             * Use the raw variant of the seqcount_t write API to avoid
+             * lockdep complaining about preemptibility.
+             */
+            vma_assert_write_locked(src_vma);
+            raw_write_seqcount_begin(&src_mm->write_protect_seq);
+        }
+
+        ret = 0;
+        dst_pgd = pgd_offset(dst_mm, addr);
+        src_pgd = pgd_offset(src_mm, addr);
+        do {
+            next = pgd_addr_end(addr, end);
+            if (pgd_none_or_clear_bad(src_pgd))
+                continue;
+            if (unlikely(copy_p4d_range(dst_vma, src_vma, dst_pgd, src_pgd,
+                                        addr, next))) {
+                ret = -ENOMEM;
+                break;
+            }
+        } while (dst_pgd++, src_pgd++, addr = next, addr != end);
+
+        if (is_cow) {
+            raw_write_seqcount_end(&src_mm->write_protect_seq);
+            mmu_notifier_invalidate_range_end(&range);
+        }
+        return ret;
+    }
+
+Bu kodda kopyalama işlemi aşağıdaki döngüde yapılmaktadır:
+
+.. code-block:: c
+
+    /* ... */
+    dst_pgd = pgd_offset(dst_mm, addr);
+    src_pgd = pgd_offset(src_mm, addr);
+    do {
+        next = pgd_addr_end(addr, end);
+        if (pgd_none_or_clear_bad(src_pgd))
+            continue;
+        if (unlikely(copy_p4d_range(dst_vma, src_vma, dst_pgd, src_pgd,
+                                    addr, next))) {
+            ret = -ENOMEM;
+            break;
+        }
+    } while (dst_pgd++, src_pgd++, addr = next, addr != end);
+    /* ... */
+
+Bu döngüde önce kaynak *VMA*'nın ve hedef *VMA*'nın sayfa tablosundaki yerleri belirlenmiş sonra döngü içerisinde
+kopyalama yapılmıştır. Ancak sayfa tabloları kademeli olduğu için burada çağrılan ``copy_p4d_range`` fonksiyonu sonraki
+kademedeki fonksiyonu çağırıp böyle kademe kademe kopyalama yapılmıştır. Yukarıda verdiğimiz çağrı zincirinin
+``copy_page_range`` fonksiyonundan itibaren olan kısmı şöyledir:
+
+.. figure:: _static/copy-page-range-sub-chain.png
+   :width: 30%
+
+Görüldüğü gibi burada dördüncü kademe sayfa tablosundan üçüncü kademeye, üçüncü kademeden nihai sayfa tablosuna
+geçilmiştir. Sayfa tablosu girişlerinin kopyalanması ``copy_pte_range`` fonksiyonunda yapılmaktadır. Burada *copy-on-
+write* durumunda ``RW`` olan girişler ``RO`` hâline de getirilmektedir.
+
+Peki üst prosesteki hangi sayfa tablosu girişleri alt prosese kopyalanmaktadır? Biz yukarıda bazı girişlerin
+kopyalanmadığını belirtmiştik. İşte bu kararı *VMA* temelinde ``copy_page_range`` fonksiyonunun çağırdığı
+``vma_needs_copy`` fonksiyonu vermektedir. ``copy_page_range`` fonksiyonunun başı şöyledir:
+
+.. code-block:: c
+
+    int copy_page_range(struct vm_area_struct *dst_vma, struct vm_area_struct *src_vma)
+    {
+        /* ... */
+        if (!vma_needs_copy(dst_vma, src_vma))
+            return 0;
+        /* ... */
+    }
+
+Burada eğer ilgili *VMA*'nın sayfa tablosu girişleri alt prosese kopyalanmayacaksa hemen fonksiyon sonlandırılmıştır.
+Güncel çekirdeklerde ``vma_needs_copy`` fonksiyonu şöyle yazılmıştır:
+
+.. code-block:: c
+
+    static bool vma_needs_copy(struct vm_area_struct *dst_vma, struct vm_area_struct *src_vma)
+    {
+        /*
+         * We check against dst_vma as while sane VMA flags will have been
+         * copied, VM_UFFD_WP may be set only on dst_vma.
+         */
+        if (dst_vma->vm_flags & VM_COPY_ON_FORK)
+            return true;
+        /*
+         * The presence of an anon_vma indicates an anonymous VMA has page
+         * tables which naturally cannot be reconstituted on page fault.
+         */
+        if (src_vma->anon_vma)
+            return true;
+
+        /*
+         * Don't copy ptes where a page fault will fill them correctly.  Fork
+         * becomes much lighter when there are big shared or private readonly
+         * mappings. The tradeoff is that copy_page_range is more efficient
+         * than faulting.
+         */
+        return false;
+    }
+
+Bu durumda kopyalanan *VMA*'lar şunlardır:
+
+.. figure:: _static/vma-copied-table.png
+   :align: center
+   :width: 70%
+
+Kopyalanmayan *VMA*'lar ise şunlardır:
+
+.. figure:: _static/vma-not-copied-table.png
+   :align: center
+   :width: 60%
+
+Burada önemli bir noktaya dikkat ediniz: Üst prosesin makine kodlarının bulunduğu ``.text`` biçiminde isimlendirilen
+*VMA* alanına ilişkin sayfa tablosu girişleri alt prosese kopyalanmamaktadır. Bu durumda ``fork`` çıkışında alt proseste
+hemen *sayfa hatası (page fault)* oluşur. Ancak bu sayfa hatasında bir disk okuması yapılmaz. Çünkü ``.text`` bölümü
+çalıştırılabilir dosyadan eşlenmiştir ve onun sayfa önbelleğinde zaten bulunmaktadır. Benzer biçimde ``mmap``
+fonksiyonuyla ``MAP_SHARED`` olarak tahsis edilmiş olan *VMA*'ların sayfa tablosu girişleri de alt prosese
+kopyalanmamaktadır. Bunlar da sayfa önbelleğinden elde edilmektedir. Peki neden yukarıdaki *VMA*'lara karşı gelen sayfa
+tablosu girişleri kopyalanmamaktadır? Bunun temel nedeni aslında kopyalama sürecinin hızlandırılmak istenmesidir. Çünkü
+bu alanlar zaten talep edildiğinde kaynağından bulunup *küçük sayfa hatası (minor page fault)* ile elde
+edilebilmektedir.
