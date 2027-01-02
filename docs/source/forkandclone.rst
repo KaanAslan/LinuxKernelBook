@@ -2900,4 +2900,101 @@ da prosesin sanal bellek alanını kopyalamayan (hemen ``exec`` yapılma garanti
         return kernel_clone(&args);
     }
 
-Görüldüğü gibi burada ``CLONE_VM`` belirtilmiştir yani üst prosesin sanal bellek alanı alt prosese kopyalanmamaktadır.
+Görüldüğü gibi burada ``CLONE_VM`` belirtilmiştir, yani üst prosesin sanal bellek alanı alt prosese kopyalanmamaktadır.
+
+clone İşlemi Sonrasında Alt Prosesin Sayfa Tablosunun Durumu
+------------------------------------------------------------
+
+``clone`` işlemi sonrasında ``CLONE_VM`` bayrağı belirtilmemişse üst prosesin sanal bellek alanı ile alt prosesin sanal
+bellek alanı hemen hemen aynı tahsisatlara sahip biçime getirilmektedir. Peki alt proses için oluşturulacak yeni sayfa
+tablosu ne olacaktır? Öncelikle bir anımsatmada bulunmak istiyoruz. Eğer ``clone`` işlemi sırasında ``CLONE_VM`` bayrağı
+belirtilmişse (tipik thread yaratımı) ``mm_struct`` nesnesinin kopyası çıkartılmadığı gibi alt proses için yeni bir
+sayfa tablosu da oluşturulmamaktadır. Üst prosesle alt proses aynı sayfa tablosunu kullanmaktadır. Eğer ``fork``
+işleminde olduğu gibi ``CLONE_VM`` bayrağı belirtilmemişse bu durumda alt proses için yeni bir sayfa tablosu
+oluşturulur. Ancak bu işlemin etkin yapılması gerekir. Çünkü genellikle ``fork`` tek başına değil ``exec`` ile birlikte
+uygulanmaktadır. Dolayısıyla üst prosesin sayfa tablosunun alt prosese az maliyetle kopyalanması esastır.
+
+32 bit işlemcilerde sanal adresin üç, 64 bit işlemcilerde ise sanal adresin dört kısma ayrıldığını anımsayınız.
+Dolayısıyla 32 bit işlemcilerde *sayfa tablosu girişine (page table entry, PTE)* iki tablodan geçilerek, 64 bit
+işlemcilerde ise üç tablodan geçilerek erişilmektedir. 32 bit sistemlerdeki 4K sayfalara ilişkin sanal adres
+bileşenlerini anımsatmak istiyoruz:
+
+.. figure:: _static/virtual-address-fields-32bit.png
+   :align: center
+   :width: 60%
+
+64 bit sistemlerdeki 4K sayfalara ilişkin sanal adres bileşenleri de şöyleydi:
+
+.. figure:: _static/virtual-address-fields-64bit.png
+   :align: center
+   :width: 65%
+
+Sayfa tablosu girişlerinde (fiziksel sayfayla eşleme yapan girişleri kastediyoruz) yalnızca fiziksel sayfanın numarası
+değil aynı zamanda ``P``, ``R/W``, ``U/S`` gibi kontrol bitlerinin de bulunduğunu anımsayınız.
+
+Prosesin sayfa tablosunun yeri yani *dizin tablosunun (page directory table)* yeri ``mm_struct`` yapısının içerisindeki
+``pgd`` elemanında tutulmaktadır:
+
+.. code-block:: c
+
+    struct mm_struct {
+        /* ... */
+        pgd_t *pgd;
+        /* ... */
+    };
+
+Proseslerin thread'leri arasındaki geçişte işlemcinin sayfa tablosunu gösteren yazmacı bu ``pgd`` elemanındaki değerle
+yüklenmektedir. (Tabii ``pgd`` sanal adres belirtmektedir, halbuki işlemcilerin ilgili yazmacı fiziksel sayfa indeksi
+kullanmaktadır.)
+
+Prosesin sanal bellek alanını temsil eden ``mm_struct`` yapısı içerisinde iki önemli sayacı da anımsatmak istiyoruz:
+
+``mm_users``: Sanal adres alanını kullanan ``task_struct`` sayısıdır. Her thread bu sayacı bir artırır. Bu sayaç sıfıra
+düştüğünde *VMA*'lar ve sayfa tabloları (PGD hariç) serbest bırakılır.
+
+``mm_count``: ``mm_struct`` nesnesine yapılan referans sayısıdır. Tüm ``mm_users`` toplu olarak bu sayaçta ``1``
+değerini temsil eder. Bunun dışında örneğin ``active_mm`` olarak bu ``mm_struct`` nesnesini ödünç almış bir çekirdek
+thread'i de bir referans tutar. Bu sayaç sıfıra düştüğünde PGD ve ``mm_struct`` nesneleri birlikte serbest
+bırakılmaktadır.
+
+Anımsanacağı gibi güncel çekirdeklerde sayfaları temsil eden ``page`` yapısının içerisinde iki referans sayacı elemanı
+bulunuyordu:
+
+- ``_refcount``: Sayfaya yapılan toplam referans sayısıdır. (Sayfa tablosu eşlemeleri, sayfa önbelleği, takas önbelleği,
+  GUP ile alınmış referanslar vs.) Sıfıra inince sayfa serbest bırakılmaktadır.
+
+- ``_mapcount``: Sayfanın kaç sayfa tablosu girişi (PTE) tarafından eşlendiğini belirtmektedir.
+
+Bir *sayfa hatası (page fault)* oluştuğunda çekirdek önce hataya yol açan sanal adresi inceler, duruma göre gerekli
+işlemleri yapar. Biz bu sürecin ayrıntılarını sonraki bölümde ele alacağız. Ancak burada süreci kabaca vermek istiyoruz.
+Çekirdeğin sayfa hatası oluştuğunda yaptığı işlemler kabaca şöyledir:
+
+.. figure:: _static/page-fault-cases-table.png
+   :align: center
+   :width: 75%
+
+Sayfa hatası oluştuğunda eğer erişilmek istenen sanal adres prosesin *VMA* alanlarında yoksa çekirdek ``SIGSEGV``
+sinyali oluşturmaktadır (1. Durum). Örneğin biz bir göstericiye rastgele bir adres yerleştirip oraya erişmek
+istediğimizde muhtemelen bu durumla karşılaşırız. Eğer erişilmek istenen sanal adres prosesin sanal bellek alanında bir
+*VMA* tarafından kapsanıyorsa, ancak yapılan erişimin biçimi uygun değilse bu durumda da çekirdek ``SIGSEGV`` sinyali
+oluşturmaktadır (2. Durum). Örneğin biz Linux'ta C'de iki tırnak ifadesiyle yaratılan bir string'in karakterlerini
+değiştirmek istersek o sanal adrese ilişkin bir *VMA* vardır, ancak bu *VMA* *read-only* olduğu için yine ``SIGSEGV``
+sinyali oluşacaktır. Eğer erişilmek istenen sanal adrese ilişkin bir *VMA* var fakat sayfa tablosu girişinin ``P`` biti
+``0`` ise ve sayfa tablosu girişi ``0``'lardan oluşuyorsa, o sayfa tablosu girişi için eşleştirme yapılmamıştır. Bu
+durumda sanal bellek mekanizması devreye girer, duruma göre sayfa diskten RAM'e çekilip sayfa tablosu girişi oluşturulur
+(3. Durum). Eğer erişilmek istenen sanal adrese ilişkin *VMA* varsa ancak sayfa tablosu girişi (PTE) boş değilse bu
+durumda aslında sayfa tablosu girişinde ilgili sayfanın takas alanındaki yeri tutulmaktadır. Çekirdek de doğrudan
+sayfayı takas alanından alıp yükler ve sayfa tablosu girişini düzeltir (4. Durum). Eğer erişilmek istenen sanal adrese
+ilişkin *VMA* varsa ve bu *VMA* yazmaya izin veriyorsa, ancak sayfa tablosu girişindeki ``R/W`` biti ``0`` ise (yani
+sayfa *read-only* ise) bu durumda çekirdek *copy-on-write* mekanizmasını devreye sokmaktadır. Anımsanacağı gibi sayfa
+hatası oluştuğunda takas alanı devreye giriyorsa buna *büyük sayfa hatası (major page fault)*, girmiyorsa buna
+*küçük sayfa hatası (minor page fault)* denilmektedir. Aşağıda büyük ve küçük sayfa hatalarının özelliklerini bir tablo
+biçiminde veriyoruz:
+
+.. figure:: _static/minor-major-fault-table.png
+   :align: center
+   :width: 65%
+
+
+
+
